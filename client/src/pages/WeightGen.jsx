@@ -18,6 +18,18 @@ const FRAMEWORKS = {
     ext: "test.jsx",
     regex: /\b(?:test|it)\s*\(\s*['"`]([^'"`]+)['"`]\s*,/g,
   },
+  javascript: {
+    label: "JavaScript/TypeScript",
+    sub: "Jest describe/it",
+    icon: "🟨",
+    defaultWeight: 1,
+    ext: "test.js",
+    // Same test/it match React's entry already uses — it already ignores
+    // describe() wrappers correctly (only test/it calls are matched, at any
+    // nesting depth), so plain Jest/Node test files (no JSX, no component
+    // code) get their own correctly-labeled option instead of "React".
+    regex: /\b(?:test|it)\s*\(\s*['"`]([^'"`]+)['"`]\s*,/g,
+  },
   dotnet: {
     label: ".NET",
     sub: "NUnit [Test]",
