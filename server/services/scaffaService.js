@@ -45,9 +45,15 @@ const ghHeaders = {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+// The middle label used to always be the literal "premiumproject" — confirmed
+// changed to a per-instance region id instead (e.g. "us-central1-2"), so this
+// now accepts any label there as long as the domain is still .examly.io. Only
+// the captured hash actually matters — it IS the GitHub repo name (see
+// resolveOrgForRepo/listGitHubFolder below), the rest of the URL is never
+// otherwise used.
 /** Extract repo key from examly.io workspace URL */
 function extractRepoKey(githubUrl) {
-  const match = githubUrl.match(/https?:\/\/\d{4}-([\w\d]+)\.premiumproject\.examly\.io/);
+  const match = githubUrl.match(/https?:\/\/\d{4}-([\w-]+)\.[\w-]+\.examly\.io/);
   if (!match) throw new Error("Invalid examly.io URL format");
   return match[1];
 }

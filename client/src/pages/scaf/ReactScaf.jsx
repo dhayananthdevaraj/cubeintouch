@@ -3,8 +3,11 @@ import { useState, useEffect, useRef } from "react";
 import apiConfig from "../../apiConfig";
 import "./ReactScaf.css";
 
+// The middle label used to always be the literal "premiumproject" — confirmed
+// changed to a per-instance region id instead (e.g. "us-central1-2"), so this
+// now accepts any label there as long as the domain is still .examly.io.
 const validateUrl = (url) =>
-  /^https:\/\/808[0-9]{1}-[\w\d]+\.premiumproject\.examly\.io\/?$/.test(url);
+  /^https:\/\/808[0-9]-[\w-]+\.[\w-]+\.examly\.io\/?$/.test(url);
 
 /* ── Flower Loader SVG ─────────────────────────────────────── */
 function FlowerLoader() {
@@ -106,7 +109,7 @@ export default function ReactScaf() {
     const val = e.target.value;
     setGithubUrl(val);
     setUrlError(val && !validateUrl(val)
-      ? "Invalid URL — format: https://808*-...premiumproject.examly.io/"
+      ? "Invalid URL — format: https://808*-...examly.io/"
       : "");
   };
 
@@ -325,7 +328,7 @@ export default function ReactScaf() {
               className={`rsc-input ${urlError ? "rsc-input--error" : githubUrl && isValidUrl ? "rsc-input--valid" : ""}`}
               value={githubUrl}
               onChange={handleUrlChange}
-              placeholder="https://808*-...premiumproject.examly.io/"
+              placeholder="https://808*-...examly.io/"
             />
             <button
               className="rsc-btn rsc-btn--blue"

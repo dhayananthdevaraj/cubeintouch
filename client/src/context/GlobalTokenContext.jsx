@@ -19,6 +19,11 @@ import { GlobalTokenContext } from "./globalTokenContextInstance";
 
 const GLOBAL_TOKEN_KEY = "examly_global_token";
 const GLOBAL_PASTED_AT_KEY = "examly_global_token_pasted_at";
+// Per-TAB only (sessionStorage, not localStorage) — a tool that genuinely
+// needs no token (Scaffa, WeightGen, ...) shouldn't force today's paste-token
+// ritual, but a brand new tab asks again rather than silently skipping
+// forever, so pasting a real token later is never more than a reload away.
+const SKIPPED_KEY = "examly_global_token_skipped";
 
 const LEGACY_TOKEN_KEYS = [
   "examly_token",
@@ -69,6 +74,9 @@ function readInitial() {
 export function GlobalTokenProvider({ children }) {
   const [{ token, pastedAt }, setState] = useState(readInitial);
   const [showGate, setShowGate] = useState(false);
+  const [skipped, setSkipped] = useState(() => {
+    try { return sessionStorage.getItem(SKIPPED_KEY) === "1"; } catch { return false; }
+  });
 
   const saveToken = useCallback((rawToken) => {
     const tok = (rawToken || "").trim();
@@ -78,13 +86,27 @@ export function GlobalTokenProvider({ children }) {
       localStorage.setItem(GLOBAL_TOKEN_KEY, tok);
       localStorage.setItem(GLOBAL_PASTED_AT_KEY, now);
       LEGACY_TOKEN_KEYS.forEach((key) => localStorage.setItem(key, tok));
+      sessionStorage.removeItem(SKIPPED_KEY);
     } catch { /* ignore */ }
     setState({ token: tok, pastedAt: now });
+    setSkipped(false);
     setShowGate(false);
+  }, []);
+
+  /** Past the blocking gate with no token — for tools (Scaffa, WeightGen, ...) that never call Examly at all. Pasting a real token later via saveToken clears this. */
+  const skipGate = useCallback(() => {
+    try { sessionStorage.setItem(SKIPPED_KEY, "1"); } catch { /* ignore */ }
+    setSkipped(true);
   }, []);
 
   const logout = useCallback(() => {
     clearAllTokenStorage();
+    // Also clear a skipped-gate choice — otherwise `!hasToken && !skipped`
+    // stays false after this, the blocking TokenGate never reappears, and
+    // logout looks like it did nothing (confirmed: this is exactly what
+    // happened when the gate had been skipped).
+    try { sessionStorage.removeItem(SKIPPED_KEY); } catch { /* ignore */ }
+    setSkipped(false);
     // Logging out unmounts <BrowserRouter> entirely (AppShell swaps to the
     // blocking TokenGate) without the router ever navigating, so the address
     // bar is left on whatever tool page was open. Reset it to "/" so the
@@ -123,12 +145,14 @@ export function GlobalTokenProvider({ children }) {
       displayName,
       hasToken: !!token,
       showGate,
+      skipped,
       saveToken,
       logout,
       openGate,
       closeGate,
+      skipGate,
     }),
-    [token, pastedAt, claims, displayName, showGate, saveToken, logout, openGate, closeGate]
+    [token, pastedAt, claims, displayName, showGate, skipped, saveToken, logout, openGate, closeGate, skipGate]
   );
 
   return <GlobalTokenContext.Provider value={value}>{children}</GlobalTokenContext.Provider>;

@@ -12,8 +12,11 @@ import { useState, useEffect } from "react";
 import apiConfig from "../../apiConfig";
 import "./AngularSpringScaf.css";
 
+// The middle label used to always be the literal "premiumproject" — confirmed
+// changed to a per-instance region id instead (e.g. "us-central1-2"), so this
+// now accepts any label there as long as the domain is still .examly.io.
 const validateUrl = (url) =>
-  /^https:\/\/808[0-9]{1}-[\w\d]+\.premiumproject\.examly\.io\/?$/.test(url);
+  /^https:\/\/808[0-9]-[\w-]+\.[\w-]+\.examly\.io\/?$/.test(url);
 
 // HTML-escape first — both TS (generics like Observable<User>) and Java
 // (List<String>) routinely contain `<`/`>` that would otherwise get misread
@@ -338,7 +341,7 @@ export default function AngularSpringScaf() {
   const handleUrlChange = (e) => {
     const val = e.target.value;
     setGithubUrl(val);
-    setUrlError(val && !validateUrl(val) ? "Invalid URL — format: https://808*-...premiumproject.examly.io/" : "");
+    setUrlError(val && !validateUrl(val) ? "Invalid URL — format: https://808*-...examly.io/" : "");
   };
 
   const handleGenerateZip = async () => {
@@ -390,7 +393,7 @@ export default function AngularSpringScaf() {
             className={`asx-input ${urlError ? "asx-input--error" : githubUrl && isValidUrl ? "asx-input--valid" : ""}`}
             value={githubUrl}
             onChange={handleUrlChange}
-            placeholder="https://808*-...premiumproject.examly.io/"
+            placeholder="https://808*-...examly.io/"
           />
           {urlError && <p className="asx-field-error">⚠ {urlError}</p>}
         </div>

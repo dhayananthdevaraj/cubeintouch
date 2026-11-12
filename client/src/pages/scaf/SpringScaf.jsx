@@ -8,8 +8,11 @@ import { useState, useEffect } from "react";
 import apiConfig from "../../apiConfig";
 import "./SpringScaf.css";
 
+// The middle label used to always be the literal "premiumproject" — confirmed
+// changed to a per-instance region id instead (e.g. "us-central1-2"), so this
+// now accepts any label there as long as the domain is still .examly.io.
 const validateUrl = (url) =>
-  /^https:\/\/808[0-9]{1}-[\w\d]+\.premiumproject\.examly\.io\/?$/.test(url);
+  /^https:\/\/808[0-9]-[\w-]+\.[\w-]+\.examly\.io\/?$/.test(url);
 
 function Toast({ show, message, type = "success" }) {
   if (!show) return null;
@@ -75,7 +78,7 @@ export default function SpringScaf() {
     const val = e.target.value;
     setGithubUrl(val);
     setUrlError(val && !validateUrl(val)
-      ? "Invalid URL — format: https://808*-...premiumproject.examly.io/"
+      ? "Invalid URL — format: https://808*-...examly.io/"
       : "");
   };
 
@@ -249,7 +252,7 @@ export default function SpringScaf() {
               className={`ssc-input ${urlError ? "ssc-input--error" : githubUrl && isValidUrl ? "ssc-input--valid" : ""}`}
               value={githubUrl}
               onChange={handleUrlChange}
-              placeholder="https://808*-...premiumproject.examly.io/"
+              placeholder="https://808*-...examly.io/"
             />
             <button
               className="ssc-btn ssc-btn--primary"

@@ -48,7 +48,7 @@ function Mark({ spinning }) {
 }
 
 export default function TokenGate({ mode = "blocking" }) {
-  const { saveToken, closeGate } = useGlobalToken();
+  const { saveToken, closeGate, skipGate } = useGlobalToken();
   const [tokenInput, setTokenInput] = useState("");
   const [error, setError] = useState("");
   const [phase, setPhase] = useState("form"); // "form" | "connecting"
@@ -125,6 +125,12 @@ export default function TokenGate({ mode = "blocking" }) {
             {error && <p className="tg-error">{error}</p>}
 
             <button className="tg-btn" onClick={handleContinue}>Continue</button>
+
+            {!isModal && (
+              <button className="tg-skip" onClick={skipGate}>
+                Skip — I only need tools that don't talk to Examly
+              </button>
+            )}
 
             <p className="tg-hint">
               Saved locally in this browser and shared across every tool — no more re-pasting per page.

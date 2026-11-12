@@ -31,10 +31,10 @@ import Taggy from "./pages/Taggy";
 
 function AppShell() {
   const [isLoading, setIsLoading] = useState(true);
-  const { hasToken, showGate } = useGlobalToken();
+  const { hasToken, showGate, skipped } = useGlobalToken();
 
   if (isLoading) return <WelcomeLoader onLoadComplete={() => setIsLoading(false)} />;
-  if (!hasToken) return <TokenGate mode="blocking" />;
+  if (!hasToken && !skipped) return <TokenGate mode="blocking" />;
 
   return (
     <BrowserRouter>
