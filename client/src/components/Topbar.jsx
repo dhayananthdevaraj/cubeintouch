@@ -167,6 +167,8 @@ export default function Topbar() {
       return { title: "CodeScope", icon: "🧮", subtitle: "Bulk-fix testcase weightage and preview/copy question content" };
       case "/taggy":
       return { title: "Taggy", icon: "🏷️", subtitle: "Bulk-update tags on COD questions, by QB or by Test" };
+      case "/cod-sync-pyds":
+      return { title: "Py-D Sync", icon: "🐼", subtitle: "Multi-file PyDatascience questions — main solution + locked CSV/data files" };
 
       default:
         return {

@@ -569,3 +569,20 @@
   font-size: 0.75rem;
   opacity: 0.8;
 }
+
+/* Py-D Sync — highlighted the same way specQ is, own emerald/teal accent */
+.nav-link-pyds {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.12), rgba(14, 165, 233, 0.07));
+  border-left: 3px solid #10b981;
+  color: #0d9488 !important;
+  font-weight: 600;
+}
+
+.nav-link-pyds:hover {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.2), rgba(14, 165, 233, 0.15));
+}
+
+.nav-link-pyds.active {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.18));
+  border-left-color: #0d9488;
+}

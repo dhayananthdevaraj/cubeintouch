@@ -172,6 +172,12 @@ export default function Dashboard() {
   path: '/taggy', status: 'active',
   gradient: 'linear-gradient(135deg, #f472b6 0%, #a78bfa 100%)', span: 1,
 },
+{
+  id: 'cod-sync-pyds', icon: '🐼', title: 'Py-D Sync',
+  description: 'Upload multi-file PyDatascience questions by pasting a format — the main solution file plus locked CSV/data files students can read but not edit.',
+  path: '/cod-sync-pyds', status: 'active',
+  gradient: 'linear-gradient(135deg, #10b981 0%, #0ea5e9 100%)', span: 1,
+},
     {
       id: 'reports',
       icon: '📊',

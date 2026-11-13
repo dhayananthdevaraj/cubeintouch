@@ -175,6 +175,12 @@ export default function Sidebar() {
   <span className="nav-indicator"></span>
 </NavLink>
 
+<NavLink to="/cod-sync-pyds" className={({ isActive }) => `nav-link nav-link-pyds ${isActive ? "active" : ""}`}>
+  <span className="nav-icon">{"🐼"}</span>
+  <span className="nav-text">Py-D Sync</span>
+  <span className="nav-indicator"></span>
+</NavLink>
+
         {/* specQ — External Tool */}
         <a  
           href="https://qc-automation-frontend.onrender.com/"
