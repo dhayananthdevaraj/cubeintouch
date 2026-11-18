@@ -1,5 +1,5 @@
-//  const API_BASE_URL = "http://localhost:4000";
-const API_BASE_URL = "https://cubeintouch-backend.onrender.com";
+// export const API_BASE_URL = "http://localhost:4000";
+export const API_BASE_URL = "https://cubeintouch-backend.onrender.com";
 
 const apiConfig = {
   FETCH_FOLDERS:    `${API_BASE_URL}/scaffa/fetch-folders`,

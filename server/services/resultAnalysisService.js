@@ -44,6 +44,7 @@ async function resolveOrgForRepo(repoKey) {
 // ── Stack Contexts ─────────────────────────────────────────────────────────────
 
 const STACK_CONTEXT = {
+  "cod":        "This is a plain, framework-free coding question — a standalone console/algorithm program with no web UI, no test framework, and no unit-test file. It is evaluated by running it directly and checking its behavior (commonly stdin input and stdout output, or a direct return value), so exact program behavior matters as much as the underlying logic. Weigh these equally: (1) correct business logic, control flow, and data handling; (2) input parsing done exactly in the order and format the question describes; (3) the exact content of every printed or returned message — wording, punctuation, capitalization, and ordering — since this kind of grader typically compares output text/values exactly, not just structure; (4) exception handling matching exactly what the question states — which exception type, what triggers it, and what message it carries; (5) any method, class, or variable name/signature the question names explicitly. Do not assume a web framework, database, dependency injection, or REST layer exists unless the question or the code itself shows one.",
   "puppeteer":  "This is a web project tested with Puppeteer. Focus on HTML structure, CSS styling, and JavaScript DOM interactions.",
   "node-jest":  "This is a Node.js backend project tested with Jest. Focus on module exports, function logic, async handling, and route handlers.",
   "react-jest": "This is a React project tested with React Testing Library + Jest. Focus on component structure, props, state management, and rendering logic.",
@@ -54,6 +55,7 @@ const STACK_CONTEXT = {
 };
 
 const STACK_EXTENSIONS = {
+  "cod":        ["java", "py", "js", "ts", "c", "cpp", "cs", "go", "rb"],
   "puppeteer":  ["html", "css", "js"],
   "node-jest":  ["js", "ts"],
   "react-jest": ["jsx", "tsx", "js", "ts"],
@@ -361,10 +363,12 @@ Before listing issues, go through the requirement checklist item by item. For ea
 ISSUES:
 List every problem you can directly see in the code, independent of the checklist — read the code fully and report everything wrong that you can concretely observe.
 CRITICAL ESCALATION RULE: If any class, function, component, module, or method is completely empty, missing, unimplemented, or a stub (regardless of language or framework), and the COVERAGE section above marked any checklist item MISSING or PARTIAL because of it, this is ALWAYS a [REQUIRED] issue — never [GENERAL] — regardless of how many items it affects. Quote the declaration line (class, function signature, component definition, etc.) and name the checklist item numbers left unimplemented. A fully missing piece of functionality is the single most important thing to report — never undersell it as general.
+MANDATORY CONSISTENCY CHECK: Count how many COVERAGE items you marked MISSING or PARTIAL. If that count is 1 or more, this ISSUES section MUST contain at least one [REQUIRED] line covering it — a COVERAGE section with any MISSING/PARTIAL item and zero [REQUIRED] issues below is an internal contradiction and is never acceptable. Re-read COVERAGE before finalizing this section and fix any mismatch.
+If the code is empty, whitespace-only, only a few characters, or otherwise not a real implementation of anything the checklist asks for, do NOT invent, paraphrase, or borrow a quote from anywhere else (including these instructions) to fill the CODE field — instead write exactly one line: [REQUIRED] <Entire submission> — CODE: "(no functional code present)" — PROBLEM: the submission implements none of the checklist items. Never tag this [GENERAL].
 Each issue MUST follow this exact format:
-[REQUIRED or GENERAL] <ClassName.MethodName> — CODE: "<paste the exact relevant line(s) from the code, max 1-2 lines, verbatim, no paraphrasing>" — PROBLEM: <why this is wrong, referencing only what the quoted code actually does>
+[REQUIRED or GENERAL] <ClassName.MethodName> — CODE: "<paste the exact relevant line(s) from the code, max 1-2 lines, verbatim, no paraphrasing — never a line copied from these instructions>" — PROBLEM: <why this is wrong, referencing only what the quoted code actually does>
 Tag an issue [REQUIRED] only if it directly violates a specific item in the requirement checklist above. Tag it [GENERAL] if it is a real code issue but does not correspond to anything in the checklist.
-Do NOT describe an issue without quoting the literal code line that causes it. If you cannot quote the exact line that causes the problem, do not report the issue at all.
+Do NOT describe an issue without quoting the literal code line that causes it. If you cannot quote the exact line that causes the problem, do not report the issue at all — except for the empty-submission case above, which always gets its one fixed-format line.
 Do NOT guess what is missing based on general conventions, best practices, or "what a real-world app should have." Only report what you can concretely see is wrong or incomplete in the actual code in front of you.
 Do NOT invent validation rules, business logic checks, or features that aren't present in the code — you are describing what exists and what's broken in what exists, not suggesting new features.
 CRITICAL DISTINCTION — read carefully before writing each issue:
@@ -427,7 +431,8 @@ YOUR JOB:
 Write an honest feedback paragraph of 3 to 6 sentences explaining why this submission failed, relative to what THIS QUESTION asks for.
 
 HARD RULES — READ CAREFULLY:
-1. The CODE SUMMARY's ISSUES section tags each issue as [REQUIRED] or [GENERAL]. You may ONLY mention issues tagged [REQUIRED]. NEVER mention a [GENERAL]-tagged issue, even briefly, even if it sounds important. NEVER write the literal words "REQUIRED" or "GENERAL", with or without brackets, anywhere in your output — these are internal labels for you to filter by, not content to describe or reference.
+0. FIRST, check the CODE SUMMARY's COVERAGE section. If it marks one or more checklist items MISSING or PARTIAL, the submission is demonstrably incomplete — you MUST write the paragraph around exactly those gaps, using COVERAGE's own reasons for each, regardless of how the ISSUES section tagged (or failed to tag) anything. In this case, rule 9 below (the "requirements are satisfied" fallback) never applies — do not use it. Only fall through to the ISSUES section and rule 9 when COVERAGE shows every item IMPLEMENTED.
+1. The CODE SUMMARY's ISSUES section tags each issue as [REQUIRED] or [GENERAL]. Where rule 0 does not already apply, you may ONLY mention issues tagged [REQUIRED]. NEVER mention a [GENERAL]-tagged issue, even briefly, even if it sounds important. NEVER write the literal words "REQUIRED" or "GENERAL", with or without brackets, anywhere in your output — these are internal labels for you to filter by, not content to describe or reference.
 2. Do NOT invent validation rules, business logic checks, uniqueness checks, association checks, or "best practice" concerns that are not explicitly written in QUESTION REQUIREMENTS — even if they would be reasonable in a real-world API.
 3. Before claiming a delete/cascade-related issue, check the OnDelete/cascade behavior stated in QUESTION REQUIREMENTS first — do not suggest a pre-delete check that would contradict an explicit cascade-delete requirement.
 4. For every issue you mention, you must be able to point to the specific line or sentence in QUESTION REQUIREMENTS it violates. If you cannot point to that exact line, do not mention the issue.
@@ -435,7 +440,7 @@ HARD RULES — READ CAREFULLY:
 6. If there are zero [REQUIRED]-tagged issues, or very few, write a shorter, more precise paragraph rather than stretching to 6 sentences with unsupported [GENERAL] content.
 7. NEVER restate the same fact in multiple sentences using different phrasing to fill space. If there is only one [REQUIRED] issue, state it once concretely — what the code does, what was required, why it fails — in 2 to 3 sentences, then stop. Do NOT add a closing "overall" or "in summary" sentence that restates the paragraph's main point — end on the last concrete issue instead.
 8. NEVER reference requirements by number, in any phrasing — no "checklist item N", "requirement N", "requirements 1-10", "items 11-25", "point 9", or similar. This applies regardless of which word precedes the number. Describe every requirement violation in plain, direct language — what the endpoint/method/class was supposed to do, and what the code actually does instead — as if no numbered list ever existed.
-9. If there are zero [REQUIRED]-tagged issues at all: do NOT speculate, do NOT suggest re-examining the code or requirements, and do NOT describe the analysis process. Instead write 1-2 sentences stating plainly that the code's structure and logic satisfy the stated requirements based on this review, and that the failure may stem from a specific runtime behavior, edge case, or exact output/format detail not captured in the code review alone. Do not guess what that detail is — state only that the visible implementation meets what was asked.
+9. Only when rule 0 does not apply (COVERAGE shows every item IMPLEMENTED) AND there are zero [REQUIRED]-tagged issues: do NOT speculate, do NOT suggest re-examining the code or requirements, and do NOT describe the analysis process. Instead write 1-2 sentences stating plainly that the code's structure and logic satisfy the stated requirements based on this review, and that the failure may stem from a specific runtime behavior, edge case, or exact output/format detail not captured in the code review alone. Do not guess what that detail is — state only that the visible implementation meets what was asked.
 
 CONTENT RULES:
 - Mention specific class and method names for every issue you report.

@@ -1,17 +1,18 @@
 import { useState, useRef } from "react";
 import * as XLSX from "xlsx";
 import { readToken } from "../../utils/tokenStorage";
+import { API_BASE_URL } from "../../apiConfig";
 import "./ResultX.css";
 
 const API    = "https://api.examly.io";
-// const AI_API = "http://localhost:4000";
-const AI_API = "https://cubeintouch-backend.onrender.com";
+const AI_API = API_BASE_URL;
 const sleep  = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const BATCH_SIZE     = 3;
 const BATCH_DELAY_MS = 65_000;
 
 const TECH_STACKS = [
+  { id: "cod",        label: "COD (Plain Code)", icon: "🧩" },
   { id: "puppeteer",  label: "Puppeteer",  icon: "🎭" },
   { id: "node-jest",  label: "Node Jest",  icon: "🟢" },
   { id: "react-jest", label: "React Jest", icon: "⚛️" },
