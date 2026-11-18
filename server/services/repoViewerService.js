@@ -3,8 +3,42 @@
 import dotenv from "dotenv";
 dotenv.config();
 
-const GITHUB_ORG   = "iamneo-production-2";
+// A student's repo can live under either GitHub org — previously only
+// "iamneo-production-2" was ever tried, which is why this only worked for
+// LTI-domain repos; Hexaware's repos live under "iamneo-production" instead.
+// Resolve per-repo (cached) rather than hardcoding one, same proven pattern
+// scaffaService.js already uses for this identical problem. "-2" stays first
+// so the existing (LTI) case still resolves on the very first probe.
+const GITHUB_ORGS = [
+  process.env.GITHUB_ORG_2 || "iamneo-production-2",
+  process.env.GITHUB_ORG   || "iamneo-production",
+];
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+
+const ghHeaders = {
+  Authorization: `Bearer ${GITHUB_TOKEN}`,
+  Accept:        "application/vnd.github.v3+json",
+  "User-Agent":  "GoldenApp-ResultX",
+};
+
+const repoOrgCache = new Map();
+
+/** Which configured org actually holds this repo — cached so later calls for the same repoKey don't re-probe. */
+async function resolveOrgForRepo(repoKey) {
+  if (repoOrgCache.has(repoKey)) return repoOrgCache.get(repoKey);
+
+  for (const org of GITHUB_ORGS) {
+    const res = await fetch(`https://api.github.com/repos/${org}/${repoKey}`, { headers: ghHeaders });
+    if (res.ok) {
+      repoOrgCache.set(repoKey, org);
+      return org;
+    }
+  }
+
+  console.warn(`⚠️  Repo "${repoKey}" not found under any of: ${GITHUB_ORGS.join(", ")}`);
+  repoOrgCache.set(repoKey, GITHUB_ORGS[0]);
+  return GITHUB_ORGS[0];
+}
 
 // ── Stack extensions ───────────────────────────────────────────────────────────
 
@@ -84,28 +118,18 @@ const SKIP_FILE_PATTERNS = [
 // ── GitHub helpers ─────────────────────────────────────────────────────────────
 
 async function listGitHubFolder(repoKey, folderPath) {
-  const url = `https://api.github.com/repos/${GITHUB_ORG}/${repoKey}/contents/${folderPath}`;
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${GITHUB_TOKEN}`,
-      Accept:        "application/vnd.github.v3+json",
-      "User-Agent":  "GoldenApp-ResultX",
-    },
-  });
+  const org = await resolveOrgForRepo(repoKey);
+  const url = `https://api.github.com/repos/${org}/${repoKey}/contents/${folderPath}`;
+  const res = await fetch(url, { headers: ghHeaders });
   if (!res.ok) return [];
   const json = await res.json();
   return Array.isArray(json) ? json : [];
 }
 
 async function fetchGitHubFile(repoKey, filePath) {
-  const url = `https://api.github.com/repos/${GITHUB_ORG}/${repoKey}/contents/${filePath}`;
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${GITHUB_TOKEN}`,
-      Accept:        "application/vnd.github.v3+json",
-      "User-Agent":  "GoldenApp-ResultX",
-    },
-  });
+  const org = await resolveOrgForRepo(repoKey);
+  const url = `https://api.github.com/repos/${org}/${repoKey}/contents/${filePath}`;
+  const res = await fetch(url, { headers: ghHeaders });
   if (!res.ok) return null;
   const json = await res.json();
   return json.content ? Buffer.from(json.content, "base64").toString("utf-8") : null;

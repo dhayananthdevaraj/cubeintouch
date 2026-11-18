@@ -12,7 +12,10 @@ const router = express.Router();
  *
  * Request Body:
  * {
- *   repoKey:         string  - GitHub repo name (unique per student)
+ *   repoKey:         string  - GitHub repo name (unique per student) — "project"-type questions (LTI)
+ *   inlineCode:      string  - the student's full submitted source, when there is no repo at all —
+ *                              "programming"-type questions (Hexaware). Exactly one of repoKey/inlineCode
+ *                              is expected; inlineCode skips the GitHub lookup entirely.
  *   questionHtml:    string  - Question description HTML from Examly
  *   studentName:     string  - Student name
  *   failedTestcases: array   - List of failed testcase names
@@ -22,26 +25,27 @@ const router = express.Router();
  * {
  *   success:       boolean
  *   studentName:   string
- *   repoKey:       string
- *   filesAnalyzed: array  - file paths fetched from GitHub
+ *   repoKey:       string|null
+ *   filesAnalyzed: array  - file paths fetched from GitHub (or the single inline submission)
  *   analysis:      array  - exactly 4 strings, each starts with "Student code has"
  * }
  */
 router.post("/analyze-result", async (req, res) => {
   try {
-    const { repoKey, questionHtml, studentName, failedTestcases, techStack } = req.body;
+    const { repoKey, inlineCode, questionHtml, studentName, failedTestcases, techStack } = req.body;
 
-    if (!repoKey) {
-      return res.status(400).json({ success: false, error: "repoKey is required" });
+    if (!repoKey && !inlineCode) {
+      return res.status(400).json({ success: false, error: "repoKey or inlineCode is required" });
     }
     if (!questionHtml) {
       return res.status(400).json({ success: false, error: "questionHtml is required" });
     }
 
-    console.log(`\n📊 Result Analysis: ${studentName || "Unknown"} — repo: ${repoKey} — stack: ${techStack || "puppeteer"}`);
+    console.log(`\n📊 Result Analysis: ${studentName || "Unknown"} — ${repoKey ? `repo: ${repoKey}` : "inline code"} — stack: ${techStack || "puppeteer"}`);
 
     const result = await analyzeStudentResult({
       repoKey,
+      inlineCode,
       questionHtml,
       studentName,
       failedTestcases: failedTestcases || [],
@@ -57,7 +61,7 @@ router.post("/analyze-result", async (req, res) => {
       success: false,
       error: "Analysis failed",
       detail: err.message,
-      suggestion: "Check GITHUB_TOKEN in .env and verify repoKey is correct",
+      suggestion: req.body?.repoKey ? "Check GITHUB_TOKEN in .env and verify repoKey is correct" : "Verify inlineCode was submitted correctly",
     });
   }
 });

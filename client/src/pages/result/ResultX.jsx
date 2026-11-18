@@ -38,6 +38,48 @@ function extractTestcases(answerStr) {
   catch { return []; }
 }
 
+// Hexaware's "programming" type answer has no tc_list — its testcase results
+// live under testcaseMetadata instead, as {status, score, weightage} entries
+// (status 1 = pass) with no name/result fields. Normalised to the SAME
+// {name, result} shape extractTestcases already produces, so passCount/
+// failCount and the testcase modal need no changes at all for this type.
+function extractProgrammingTestcases(answerStr) {
+  try {
+    const parsed = JSON.parse(answerStr);
+    const meta = parsed?.testcaseMetadata;
+    if (!Array.isArray(meta)) return [];
+    return meta.map((t, i) => ({ name: `TC${i + 1}`, result: t.status === 1 ? "success" : "failure" }));
+  } catch { return []; }
+}
+
+// "programming" type questions have no repo at all — confirmed via a real
+// result payload: the student's full submission is this single inline code
+// string (answer.answer), not a GitHub repo key. Used directly for AI
+// analysis/View Code instead of a repo fetch.
+function extractInlineCode(answerStr) {
+  try {
+    const parsed = JSON.parse(answerStr);
+    return typeof parsed?.answer === "string" ? parsed.answer : null;
+  } catch { return null; }
+}
+
+function extForLanguage(lang) {
+  const l = (lang || "").toLowerCase();
+  if (l.includes("java")) return "java";
+  if (l.includes("python") || l === "py") return "py";
+  if (l.includes("c++") || l.includes("cpp")) return "cpp";
+  if (l.includes("c#") || l.includes("csharp") || l.includes(".net")) return "cs";
+  if (l.includes("javascript") || l.includes("node")) return "js";
+  if (l.includes("typescript")) return "ts";
+  return "txt";
+}
+
+// The ONLY two question_types this tool analyses — everything else (MCQ,
+// fillup, descriptive, ...) is dropped before it ever reaches the table.
+// "project" is LTI's existing repo-based coding type (unchanged);
+// "programming" is Hexaware's inline-code coding type (no repo).
+const CODING_QUESTION_TYPES = ["project", "programming"];
+
 function cleanName(raw) {
   if (!raw) return "Unknown";
   return raw.replace(/\$/g, " ").replace(/\s+/g, " ").trim();
@@ -133,27 +175,48 @@ function parseResultData(apiData, url) {
   const email       = apiData?.users_domain?.email || "";
 
   const allQuestions = sections.flatMap((sec, secIdx) =>
-    (sec.questions || []).map((q) => {
-      const answerStr = q?.student_questions?.answer || "";
-      const tcList    = extractTestcases(answerStr);
-      const evalTypes = q?.project_questions?.evaluation_type || [];
+    (sec.questions || [])
+      .filter((q) => CODING_QUESTION_TYPES.includes(q?.question_type))
+      .map((q) => {
+        const answerStr        = q?.student_questions?.answer || "";
+        const isProgramming    = q?.question_type === "programming";
+        const tcList           = isProgramming ? extractProgrammingTestcases(answerStr) : extractTestcases(answerStr);
+        const evalTypes        = q?.project_questions?.evaluation_type || [];
+        const programmingLangs = q?.programming_question?.multilanguage || [];
+        // The ACTUAL/correct answer — confirmed on a real payload at
+        // programming_question.solution[0].solutiondata[0].solution — never
+        // to be confused with student_questions.answer (what the student
+        // submitted, used above for inlineCode/tcList/key). Kept alongside
+        // the question for review, not shown anywhere near the student's
+        // own code.
+        const refSolutionEntry = q?.programming_question?.solution?.[0];
+        const referenceSolution = refSolutionEntry?.solutiondata?.[0]?.solution || null;
+        const referenceLanguage = refSolutionEntry?.language || programmingLangs[0] || null;
 
-      return {
-        label:          sections.length > 1 ? (sec.name || `Q${secIdx + 1}`) : null,
-        qId:            q?.q_id || null,
-        marks:          q?.student_questions?.marks ?? 0,
-        total:          q?.project_questions?.total_marks ?? 0,
-        evalType:       evalTypes.join(" + ") || "—",
-        key:            extractKeyFromAnswer(answerStr),
-        tcList,
-        passCount:      tcList.filter(t => t.result?.toLowerCase() === "success").length,
-        failCount:      tcList.filter(t => t.result?.toLowerCase() !== "success").length,
-        questionHtml:   null,   // raw HTML stored here — images resolved lazily
-        analysisReport: null,
-        filesAnalyzed:  null,
-        analysisError:  null,
-      };
-    })
+        return {
+          label:          sections.length > 1 ? (sec.name || `Q${secIdx + 1}`) : null,
+          qId:            q?.q_id || null,
+          marks:          q?.student_questions?.marks ?? 0,
+          total:          q?.project_questions?.total_marks ?? null,
+          evalType:       isProgramming ? (programmingLangs.join(" + ") || "Programming") : (evalTypes.join(" + ") || "—"),
+          // "project" rows use a GitHub repo key (existing flow, untouched);
+          // "programming" rows have none — the code is inline in the answer.
+          key:            isProgramming ? null : extractKeyFromAnswer(answerStr),
+          inlineCode:     isProgramming ? extractInlineCode(answerStr) : null,
+          tcList,
+          passCount:      tcList.filter(t => t.result?.toLowerCase() === "success").length,
+          failCount:      tcList.filter(t => t.result?.toLowerCase() !== "success").length,
+          // "programming" rows already carry their full question_data inline
+          // (confirmed on the real payload) — no need for runFetch's separate
+          // /api/project_question lookup, which is "project"-type specific.
+          questionHtml:   isProgramming ? (q?.question_data || "") : null,
+          referenceSolution,
+          referenceLanguage,
+          analysisReport: null,
+          filesAnalyzed:  null,
+          analysisError:  null,
+        };
+      })
   );
 
   return {
@@ -287,7 +350,10 @@ export default function ResultX() {
         const apiData = await fetchResult(row.url);
         const parsed  = parseResultData(apiData, row.url);
         for (const q of parsed.questions) {
-          if (q.qId) {
+          // "programming" rows already have questionHtml set (inline, from
+          // the result payload itself) — only "project" rows (still null
+          // here) need this /api/project_question lookup.
+          if (q.qId && q.questionHtml === null) {
             if (!questionCache[q.qId]) {
               try {
                 const qData = await fetchQuestion(q.qId);
@@ -312,7 +378,7 @@ export default function ResultX() {
 
   // openQuestionModal — opens instantly with text visible, resolves images via proxy.
   // Backend proxy sends correct Referer to S3 → gets 200 OK → returns base64.
-  const openQuestionModal = async ({ html, qId }) => {
+  const openQuestionModal = async ({ html, qId, referenceSolution, referenceLanguage }) => {
     // Step 1: Open immediately — replace img srcs with placeholder to prevent CORS errors
     const rawStyled = (() => {
       try {
@@ -331,7 +397,7 @@ export default function ResultX() {
         return d.body.innerHTML;
       } catch { return html || ""; }
     })();
-    setQuestionModal({ html: rawStyled, qId, imgLoading: true });
+    setQuestionModal({ html: rawStyled, qId, referenceSolution, referenceLanguage, imgLoading: true });
 
     // Step 2: Resolve images via proxy in background
     try {
@@ -352,7 +418,7 @@ export default function ResultX() {
     const failedTestcases = q.tcList?.filter(t => t.result?.toLowerCase() !== "success").map(t => t.name) || [];
     const res = await fetch(`${AI_API}/analyze-result`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repoKey: q.key, questionHtml: q.questionHtml, studentName, failedTestcases, techStack }),
+      body: JSON.stringify({ repoKey: q.key, inlineCode: q.inlineCode, questionHtml: q.questionHtml, studentName, failedTestcases, techStack }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error(json.error || "Analysis failed");
@@ -361,8 +427,8 @@ export default function ResultX() {
 
   const runSingleAnalysis = async (r, ri, qi) => {
     const q = r.questions[qi];
-    if (!q.key)          { showAlert("No repo key", "warning"); return; }
-    if (!q.questionHtml) { showAlert("No question data", "warning"); return; }
+    if (!q.key && !q.inlineCode) { showAlert("No repo key or submitted code for this student", "warning"); return; }
+    if (!q.questionHtml)         { showAlert("No question data", "warning"); return; }
     setAnalyzingIdx(`${ri}-${qi}`); setCopyOk(false);
     setAnalysisModal({ studentName: r.studentName, paragraph: null, loading: true, error: null });
     try {
@@ -382,7 +448,7 @@ export default function ResultX() {
     results.forEach((r, ri) => {
       if (r.fetchError) return;
       (r.questions || []).forEach((q, qi) => {
-        if (q.key && q.questionHtml && !q.analysisReport) eligible.push({ r, ri, qi });
+        if ((q.key || q.inlineCode) && q.questionHtml && !q.analysisReport) eligible.push({ r, ri, qi });
       });
     });
     if (!eligible.length) { showAlert("All eligible students already analysed", "info"); return; }
@@ -507,6 +573,17 @@ export default function ResultX() {
   // ── code viewer ───────────────────────────────────────────────────────────────
 
   const openCodeViewer = async (q) => {
+    // "programming" rows have no repo at all — the full submission IS this
+    // one inline code string, so there's nothing to fetch; build the SAME
+    // modal shape locally instead of calling /get-repo-files.
+    if (q.inlineCode) {
+      const fileName = `Submission.${extForLanguage(q.evalType)}`;
+      const file = { path: fileName, name: fileName, content: q.inlineCode };
+      setCodeModal({ studentName: q.studentName, repoKey: null, loading: false, files: [file], folderTree: [{ folder: "(root)", displayName: "(root)", fullPath: "(root)", files: [file] }], error: null });
+      setActiveFile(fileName);
+      setExpandedFolders({ "(root)": true });
+      return;
+    }
     if (!q.key) { showAlert("No repo key for this student", "warning"); return; }
     setCodeModal({ studentName: q.studentName, repoKey: q.key, loading: true, files: [], folderTree: [], error: null });
     setActiveFile(null); setExpandedFolders({});
@@ -538,7 +615,7 @@ export default function ResultX() {
   };
 
   const selectedStack       = TECH_STACKS.find(t => t.id === techStack);
-  const eligibleForAnalysis = results.flatMap(r => (r.questions || []).filter(q => !r.fetchError && q.key && q.questionHtml && !q.analysisReport));
+  const eligibleForAnalysis = results.flatMap(r => (r.questions || []).filter(q => !r.fetchError && (q.key || q.inlineCode) && q.questionHtml && !q.analysisReport));
   const alreadyAnalysed     = results.flatMap(r => (r.questions || []).filter(q => q.analysisReport));
   const activeFileData      = codeModal?.files?.find(f => f.path === activeFile);
   const totalBatches        = Math.ceil(eligibleForAnalysis.length / BATCH_SIZE);
@@ -636,6 +713,35 @@ export default function ResultX() {
                 className="rx-question-html"
                 dangerouslySetInnerHTML={{ __html: questionModal.html || "<p>No content</p>" }}
               />
+
+              {/* Reference/correct solution — visually DISTINCT (green, labelled) from
+                  the student's own submission shown in the separate View Code modal,
+                  so the two are never mistaken for each other. */}
+              {questionModal.referenceSolution && (
+                <div style={{ marginTop: "20px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+                    <span style={{ fontSize: "12px", fontWeight: "800", color: "var(--c-green)", textTransform: "uppercase", letterSpacing: "0.6px" }}>
+                      ✅ Reference Solution (Correct Answer)
+                    </span>
+                    {questionModal.referenceLanguage && (
+                      <span style={{ fontSize: "10px", fontWeight: "700", color: "var(--c-green)", background: "#edfaf3", border: "1px solid #7dd9b2", borderRadius: "99px", padding: "2px 9px", fontFamily: "JetBrains Mono, monospace" }}>
+                        {questionModal.referenceLanguage}
+                      </span>
+                    )}
+                  </div>
+                  <p style={{ fontSize: "11px", color: "var(--c-muted)", margin: "0 0 8px" }}>
+                    This is the expected/correct answer set up for this question — NOT what the student submitted. See "View Code" for the student's own submission.
+                  </p>
+                  <pre style={{
+                    background: "#0b2e1f", color: "#d7f7e3", border: "1px solid #1f6e4a",
+                    borderRadius: "8px", padding: "14px 16px", fontSize: "12px", lineHeight: "1.6",
+                    overflowX: "auto", margin: 0, maxHeight: "360px", overflowY: "auto",
+                    fontFamily: "JetBrains Mono, monospace", whiteSpace: "pre",
+                  }}>
+                    <code>{questionModal.referenceSolution}</code>
+                  </pre>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -691,12 +797,12 @@ export default function ResultX() {
                 {[
                   { label: "Student",     value: resultModal.studentName },
                   { label: "Email",       value: resultModal.email || "—" },
-                  { label: "Score",       value: `${Number(resultModal.marks).toFixed(1)} / ${resultModal.total}` },
+                  { label: "Score",       value: `${Number(resultModal.marks).toFixed(1)} / ${resultModal.total ?? "—"}` },
                   { label: "Status",      value: resultModal.status === 3 ? "✅ Completed" : resultModal.status === 2 ? "⏳ In Progress" : `Status ${resultModal.status}` },
                   { label: "Eval Type",   value: resultModal.evalType || "—" },
                   { label: "TC Pass",     value: `${resultModal.passCount} / ${resultModal.tcList?.length || 0}` },
                   { label: "Question ID", value: resultModal.qId ? resultModal.qId.slice(0, 20) + "…" : "N/A" },
-                  { label: "Repo Key",    value: resultModal.key || "—" },
+                  { label: "Repo Key",    value: resultModal.key || (resultModal.inlineCode ? "— (inline code)" : "—") },
                 ].map(item => (
                   <div key={item.label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", background: "var(--c-surface-2)", border: "1px solid var(--c-border)", borderRadius: "7px" }}>
                     <span style={{ fontSize: "10px", fontFamily: "JetBrains Mono, monospace", color: "var(--c-muted)", textTransform: "uppercase", letterSpacing: "0.8px" }}>{item.label}</span>
@@ -1260,7 +1366,7 @@ export default function ResultX() {
                             {q.qId && q.questionHtml
                               ? <button
                                   className="rx-table-btn rx-table-btn-indigo"
-                                  onClick={() => openQuestionModal({ html: q.questionHtml, qId: q.qId })}
+                                  onClick={() => openQuestionModal({ html: q.questionHtml, qId: q.qId, referenceSolution: q.referenceSolution, referenceLanguage: q.referenceLanguage })}
                                 >
                                   📋 Question
                                 </button>
@@ -1283,11 +1389,13 @@ export default function ResultX() {
                                   <span className="rx-key-text" title={q.key}>{q.key.slice(0, 16)}…</span>
                                   <button className="rx-key-copy" onClick={() => { navigator.clipboard.writeText(q.key); showAlert("Key copied!", "success"); }}>copy</button>
                                 </div>
-                              : <span style={{ color: "var(--c-muted)" }}>—</span>}
+                              : q.inlineCode
+                                ? <span style={{ fontSize: "11px", color: "var(--c-muted)", fontStyle: "italic" }}>no repo — inline code</span>
+                                : <span style={{ color: "var(--c-muted)" }}>—</span>}
                           </td>
 
                           <td className="rx-td">
-                            {q.key
+                            {(q.key || q.inlineCode)
                               ? <button
                                   onClick={() => openCodeViewer({ ...q, studentName: r.studentName })}
                                   style={{ display: "inline-flex", alignItems: "center", gap: "5px", padding: "4px 11px", borderRadius: "6px", fontSize: "11px", fontWeight: "700", cursor: "pointer", fontFamily: "JetBrains Mono, monospace", background: "#1e1e2e", border: "1px solid #cba6f7", color: "#cba6f7", transition: "all 0.14s" }}
@@ -1302,11 +1410,11 @@ export default function ResultX() {
                               ? <span style={{ fontSize: "11px", color: "var(--c-red)", fontFamily: "JetBrains Mono, monospace" }}>✕ Error</span>
                               : q.analysisReport
                                 ? <button className="rx-table-btn rx-table-btn-green" onClick={() => { setCopyOk(false); setAnalysisModal({ studentName: r.studentName, paragraph: q.analysisReport, filesAnalyzed: q.filesAnalyzed, loading: false, error: null }); }}>✅ View Report</button>
-                                : q.key && q.questionHtml
+                                : (q.key || q.inlineCode) && q.questionHtml
                                   ? <button className="rx-table-btn rx-table-btn-groq" onClick={() => runSingleAnalysis(r, ri, qi)} disabled={analyzingIdx !== null || analysingAll}>
                                       {analyzingIdx === aidx ? "⟳ Analysing…" : "🤖 Analyse"}
                                     </button>
-                                  : <span style={{ fontSize: "11px", color: "var(--c-muted)" }}>{!q.key ? "No key" : "No question"}</span>}
+                                  : <span style={{ fontSize: "11px", color: "var(--c-muted)" }}>{(!q.key && !q.inlineCode) ? "No key" : "No question"}</span>}
                           </td>
                         </tr>
                       );
