@@ -150,6 +150,23 @@ export async function fetchTestDetail({ token, testId }) {
 }
 
 /**
+ * The separate per-section question list — GET /api/questions/test/{testId}
+ * — returns the SAME section/`non_group_questions` item shape fetchTestDetail
+ * does (see extractTestSections, which accepts either), but confirmed via a
+ * real test (a test whose MCQ questions this endpoint carries in full while
+ * GET /api/v2/test/{testId} comes back without usable MCQ data for the same
+ * test — the exact opposite of the COD-side gap that made fetchTestDetail
+ * the preferred source there). Taggy's MCQ space uses this instead for Test
+ * search; the COD space keeps fetchTestDetail untouched, since that's the
+ * confirmed-reliable source for COD/programming sections.
+ */
+export async function fetchTestQuestionsList({ token, testId }) {
+  const res = await fetch(`${API}/api/questions/test/${testId}`, { headers: headersFor(token) });
+  if (!res.ok) throw new Error(`Failed to fetch test questions (HTTP ${res.status})`);
+  return res.json();
+}
+
+/**
  * Classify a test-sourced question item (one of extractTestSections'
  * itemsById entries — the same `non_group_questions` item shape GET
  * /api/questions/test/{testId} also returns, confirmed via DupDetect.jsx/
@@ -185,10 +202,21 @@ export function classifyTestListItemType(item) {
  * call to re-fetch the same data — which turned out to not return every
  * question (2 of 4 real sections came back missing from it, while this same
  * response had them all along). itemsById hands that per-question data back
- * directly instead, so no second call — or its gaps — is needed at all.
+ * directly instead, so no second call — or its gaps — is needed at all —
+ * that holds for COD/programming sections specifically.
+ *
+ * Also accepts fetchTestQuestionsList's response directly (GET
+ * /api/questions/test/{testId} returns the section array itself, not
+ * wrapped in a `questions` key) — same per-item shape either way, so this
+ * one function serves both sources instead of needing a second parser.
+ * Confirmed via a real test, the reverse gap holds for MCQ: that separate
+ * list can carry full MCQ data this endpoint doesn't — see
+ * fetchTestQuestionsList's own doc comment.
  */
 export function extractTestSections(testDetail) {
-  const groups = Array.isArray(testDetail?.questions) ? testDetail.questions : [];
+  const groups = Array.isArray(testDetail)
+    ? testDetail
+    : Array.isArray(testDetail?.questions) ? testDetail.questions : [];
   const sections = [];
   const itemsById = new Map();
 
@@ -233,6 +261,32 @@ function parseMaybeJson(value, fallback) {
 }
 
 /**
+ * Best-effort user id out of the Examly bearer token's own JWT payload.
+ * Confirmed necessary via a real captured 400 from update_mcq_question:
+ * `"createdBy" must be a string` — its schema rejects null outright, but a
+ * test-sourced MCQ item (GET /api/questions/test/{testId}) never carries a
+ * createdBy/created_by field at all for this to fall back to. Decoding the
+ * token is the one source always available here, same as the server itself
+ * would use to attribute the write. Falls back to the literal "system" —
+ * the same fallback several other create flows in this codebase already use
+ * for createdBy — if the token isn't decodable or carries no recognizable
+ * id field; never sends null/undefined.
+ */
+function decodeTokenUserId(token) {
+  try {
+    const raw = (token || "").replace(/^Bearer\s+/i, "");
+    const payloadSeg = raw.split(".")[1];
+    if (!payloadSeg) return "system";
+    const padded = payloadSeg.replace(/-/g, "+").replace(/_/g, "/").padEnd(payloadSeg.length + ((4 - (payloadSeg.length % 4)) % 4), "=");
+    const json = JSON.parse(atob(padded));
+    const id = json.user_id ?? json.userId ?? json.id ?? json.sub ?? json.uid;
+    return id != null ? String(id) : "system";
+  } catch {
+    return "system";
+  }
+}
+
+/**
  * Normalize an MCQ item from fetchQuestionsForQb's `raw` (POST /api/v2/
  * questionfilter's non_group_question) into the flat entity shape
  * buildMcqUpdatePayload/currentTags expect, with no separate per-id GET at
@@ -244,7 +298,7 @@ function parseMaybeJson(value, fallback) {
  * endpoint on which fields exist, so Test search was scoped down to COD only
  * instead of continuing to chase that.
  */
-export function normalizeMcqListItem(raw) {
+export function normalizeMcqListItem(raw, token) {
   const mcq = raw.mcq_questions || {};
   return {
     ...raw,
@@ -253,7 +307,42 @@ export function normalizeMcqListItem(raw) {
     hint: parseMaybeJson(raw.hint, []),
     answer_explanation: raw.answer_explanation ? parseMaybeJson(raw.answer_explanation, { args: [] }) : { args: [] },
     tags: (raw.tags || []).map((t) => (typeof t === "string" ? t : t?.name)).filter(Boolean),
-    createdBy: raw.createdBy || raw.created_by || null,
+    createdBy: raw.createdBy || raw.created_by || decodeTokenUserId(token),
+  };
+}
+
+/**
+ * Normalize an MCQ item from a TEST's own per-question data (extractTestSections'
+ * itemsById — GET /api/v2/test/{testId}, confirmed against a real captured
+ * response for GET /api/questions/test/{testId} which returns the identical
+ * `non_group_questions` item shape) into the SAME flat entity shape
+ * buildMcqUpdatePayload expects. Mirrors normalizeMcqListItem's parsing of
+ * the nested `mcq_questions.{options,answer}` JSON strings, but differs in
+ * two confirmed, real ways this source's shape doesn't match the QB list's:
+ *   1. subject/topic/sub_topic only ever arrive nested as {name, *_id} here
+ *      (never as flat top-level ids), so they're flattened explicitly.
+ *   2. There is NO `tags` field at all on this item (the exact gap that
+ *      originally kept MCQ out of Test search entirely — see
+ *      extractTestSections' doc comment). tags is therefore always [] here —
+ *      callers must treat "existing tags" for a test-sourced MCQ as unknown,
+ *      not as genuinely empty, and apply only what the user explicitly types
+ *      rather than merging with this.
+ */
+export function normalizeMcqTestListItem(raw, token) {
+  const mcq = raw.mcq_questions || {};
+  return {
+    ...raw,
+    options: parseMaybeJson(mcq.options ?? raw.options, []),
+    answer: parseMaybeJson(mcq.answer ?? raw.answer, {}),
+    hint: parseMaybeJson(raw.hint, []),
+    answer_explanation: raw.answer_explanation ? parseMaybeJson(raw.answer_explanation, { args: [] }) : { args: [] },
+    subject_id: raw.subject?.subject_id ?? raw.subject_id ?? null,
+    topic_id: raw.topic?.topic_id ?? raw.topic_id ?? null,
+    sub_topic_id: raw.sub_topic?.sub_topic_id ?? raw.sub_topic_id ?? null,
+    question_media: raw.question_media ?? [],
+    linked_concepts: raw.linked_concepts ?? "",
+    createdBy: raw.createdBy || raw.created_by || decodeTokenUserId(token),
+    tags: [], // never present on this item — see doc comment above
   };
 }
 
@@ -288,7 +377,7 @@ export async function fetchRawProgrammingQuestion({ token, qId }) {
  * buildMcqUpdatePayload/currentTags never need to know which source a
  * question came from.
  */
-function normalizeMcqEntityFromGet(entity) {
+function normalizeMcqEntityFromGet(entity, token) {
   const optionsRow = (Array.isArray(entity.options) ? entity.options[0] : entity.options) || {};
   const learningRow = (Array.isArray(entity.learning) ? entity.learning[0] : entity.learning) || {};
 
@@ -305,7 +394,7 @@ function normalizeMcqEntityFromGet(entity) {
     question_editor_type: learningRow.question_editor_type ?? entity.question_editor_type,
     linked_concepts: learningRow.linked_concepts ?? entity.linked_concepts ?? "",
     question_media: learningRow.question_media ?? entity.question_media ?? [],
-    createdBy: entity.createdBy || entity.created_by || null,
+    createdBy: entity.createdBy || entity.created_by || decodeTokenUserId(token),
   };
 }
 
@@ -317,7 +406,7 @@ export async function fetchRawMcqQuestion({ token, qId }) {
   const json = await res.json();
   const entity = json?.data?.entity;
   if (!entity) throw new Error("Unexpected response from mcq_question endpoint");
-  return normalizeMcqEntityFromGet(entity);
+  return normalizeMcqEntityFromGet(entity, token);
 }
 
 // Exact key set captured from a real update_mcq_question POST body (Examly's

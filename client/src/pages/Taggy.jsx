@@ -52,6 +52,7 @@ import {
 import { useGlobalToken } from "../context/useGlobalToken";
 import { DEPARTMENT_IDS } from "../config";
 import { UNIVERSITY_DEPARTMENT_IDS } from "../configUniversity";
+import TaggyMcq from "./TaggyMcq";
 import "./Taggy.css";
 
 const FETCH_BATCH_SIZE = 3; // how many question-detail fetches run concurrently per batch
@@ -65,10 +66,23 @@ function parseBatchNames(input) {
 }
 
 const STEPS = [
-  { key: "search", label: "Find source" },
-  { key: "candidates", label: "Pick exact match" },
-  { key: "results", label: "Update tags" },
+  { key: "search", label: "Find source", sub: "Select QB or Test" },
+  { key: "candidates", label: "Pick exact match", sub: "Validate destination" },
+  { key: "results", label: "Update tags", sub: "Apply to Examly" },
 ];
+
+const RECENT_KEY_PREFIX = "tgy_recent_";
+const MAX_RECENT = 5;
+
+/** Last few distinct search terms per method, kept in localStorage — read/write wrapped since a private-browsing tab or blocked storage can throw. */
+function loadRecent(method) {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY_PREFIX + method) || "[]"); } catch { return []; }
+}
+function saveRecent(method, name) {
+  const next = [name, ...loadRecent(method).filter((n) => n.toLowerCase() !== name.toLowerCase())].slice(0, MAX_RECENT);
+  try { localStorage.setItem(RECENT_KEY_PREFIX + method, JSON.stringify(next)); } catch { /* storage unavailable — recent search list just won't persist */ }
+  return next;
+}
 
 /** Tag storage shape differs by type: programming nests under learning/answer, mcq keeps a flat top-level array. */
 function currentTags(raw, qType) {
@@ -153,7 +167,10 @@ function Stepper({ current }) {
       {STEPS.map((s, i) => (
         <div key={s.key} className={`tgy-step ${i === idx ? "tgy-step--active" : i < idx ? "tgy-step--done" : ""}`}>
           <span className="tgy-step-dot">{i < idx ? "✓" : i + 1}</span>
-          <span className="tgy-step-label">{s.label}</span>
+          <span className="tgy-step-text">
+            <span className="tgy-step-label">{s.label}</span>
+            <span className="tgy-step-sub">{s.sub}</span>
+          </span>
           {i < STEPS.length - 1 && <span className="tgy-step-line" />}
         </div>
       ))}
@@ -163,6 +180,11 @@ function Stepper({ current }) {
 
 export default function Taggy() {
   const { token } = useGlobalToken();
+
+  // MCQ lives entirely in TaggyMcq.jsx, rendered below as its own space —
+  // this tab is the only thing added to this file for it; none of the
+  // COD/programming state or logic below is touched.
+  const [space, setSpace] = useState("cod"); // "cod" | "mcq"
 
   const [view, setView] = useState("search"); // "search" | "candidates" | "results"
   const [orgType, setOrgType] = useState("university");
@@ -175,6 +197,9 @@ export default function Taggy() {
   const [testCandidates, setTestCandidates] = useState(null);
   const [batchInput, setBatchInput] = useState(""); // batch mode: one QB/Test name per line
   const [batchIssues, setBatchIssues] = useState([]); // [{name, message}] — names that were skipped and why
+
+  const [recentQb, setRecentQb] = useState(() => loadRecent("qb"));
+  const [recentTest, setRecentTest] = useState(() => loadRecent("test"));
 
   const [sourceLabel, setSourceLabel] = useState("");
   const [testSections, setTestSections] = useState([]); // [{name, ids}] — ALL sections, test-method only
@@ -305,15 +330,17 @@ export default function Taggy() {
   }
 
   // ── Method 1: QB search ──────────────────────────────────────────────────
-  async function handleSearchQb() {
-    const name = qbName.trim();
+  async function handleSearchQb(nameOverride) {
+    const name = (nameOverride ?? qbName).trim();
     if (!name) { setError("Enter a QB name."); return; }
+    setQbName(name);
     setError("");
     setStatus(`Searching for "${name}"...`);
     try {
       const banks = await searchQuestionBanksByName({ token, departmentIds, qbName: name });
       setStatus("");
       if (!banks.length) { setError(`No question banks found matching "${name}".`); return; }
+      setRecentQb(saveRecent("qb", name));
       setQbCandidates(banks);
       setView("candidates");
     } catch (err) {
@@ -343,7 +370,7 @@ export default function Taggy() {
         if (typeHint === "mcq") {
           return {
             id: q.id, questionText: q.questionText, error: null, typeHint,
-            raw: normalizeMcqListItem(q.raw), qType: "mcq", loading: false,
+            raw: normalizeMcqListItem(q.raw, token), qType: "mcq", loading: false,
           };
         }
         return { id: q.id, questionText: q.questionText, raw: null, loading: true, error: null, typeHint };
@@ -355,15 +382,17 @@ export default function Taggy() {
   }
 
   // ── Method 2: Test search ────────────────────────────────────────────────
-  async function handleSearchTest() {
-    const name = testName.trim();
+  async function handleSearchTest(nameOverride) {
+    const name = (nameOverride ?? testName).trim();
     if (!name) { setError("Enter a test name."); return; }
+    setTestName(name);
     setError("");
     setStatus(`Searching for "${name}"...`);
     try {
       const tests = await searchTestsByName({ token, departmentIds, testName: name });
       setStatus("");
       if (!tests.length) { setError(`No tests found matching "${name}".`); return; }
+      setRecentTest(saveRecent("test", name));
       setTestCandidates(tests);
       setView("candidates");
     } catch (err) {
@@ -466,7 +495,7 @@ export default function Taggy() {
             if (typeHint === "mcq") {
               combinedInitial.push({
                 id: q.id, questionText: q.questionText, error: null, typeHint, sourceLabel: qb.qb_name,
-                raw: normalizeMcqListItem(q.raw), qType: "mcq", loading: false,
+                raw: normalizeMcqListItem(q.raw, token), qType: "mcq", loading: false,
               });
             } else {
               combinedInitial.push({ id: q.id, questionText: q.questionText, raw: null, loading: true, error: null, typeHint, sourceLabel: qb.qb_name });
@@ -565,64 +594,94 @@ export default function Taggy() {
   const appliedDone = Object.values(applyResults).filter((r) => r.status === "done").length;
   const appliedError = Object.values(applyResults).filter((r) => r.status === "error").length;
   const candidates = method === "qb" ? qbCandidates : testCandidates;
+  const recentNames = method === "qb" ? recentQb : recentTest;
+  function selectRecent(name) {
+    if (method === "qb") { setQbName(name); handleSearchQb(name); }
+    else { setTestName(name); handleSearchTest(name); }
+  }
 
   return (
     <div className="tgy-root">
       <div className="tgy-topbar">
         <div>
           <h1 className="tgy-title">Taggy</h1>
-          <p className="tgy-subtitle">Bulk-update tags on COD or MCQ questions found by QB, or COD-only by Test name — writes directly to Examly.</p>
+          <p className="tgy-subtitle">
+            {space === "cod"
+              ? "Bulk-update tags on COD/programming questions found by QB or Test name — writes directly to Examly."
+              : "Bulk-update tags on MCQ questions — see below."}
+          </p>
         </div>
       </div>
 
+      <div className="tgy-segmented" style={{ marginBottom: 16 }}>
+        <button className={space === "cod" ? "tgy-seg-btn tgy-seg-btn--active" : "tgy-seg-btn"} onClick={() => setSpace("cod")}>COD</button>
+        <button className={space === "mcq" ? "tgy-seg-btn tgy-seg-btn--active" : "tgy-seg-btn"} onClick={() => setSpace("mcq")}>MCQ</button>
+      </div>
+
+      {space === "mcq" ? <TaggyMcq /> : (
+      <>
       <Stepper current={view} />
 
       {view === "search" && (
+        <>
         <div className="tgy-card tgy-card--hero">
+          <p className="tgy-sec-label"><span className="tgy-sec-num">1</span> Organization sector</p>
           <div className="tgy-segmented">
             <button className={orgType === "university" ? "tgy-seg-btn tgy-seg-btn--active" : "tgy-seg-btn"} onClick={() => switchOrg("university")}>University</button>
             <button className={orgType === "corporate" ? "tgy-seg-btn tgy-seg-btn--active" : "tgy-seg-btn"} onClick={() => switchOrg("corporate")}>Corporate</button>
           </div>
 
+          <p className="tgy-sec-label"><span className="tgy-sec-num">2</span> Search target</p>
           <div className="tgy-method-tabs">
             <button className={`tgy-method-tab ${method === "qb" ? "tgy-method-tab--active" : ""}`} onClick={() => switchMethod("qb")}>
               <span className="tgy-method-icon">📚</span>
               <span>
-                <strong>Search by QB</strong>
-                <small>Find a Question Bank by name</small>
+                <strong>Search by QB</strong><span className="tgy-method-badge">COD &amp; MCQ</span>
+                <small>Find a Question Bank by name to batch tag contained questions.</small>
               </span>
+              <span className="tgy-method-radio" />
             </button>
             <button className={`tgy-method-tab ${method === "test" ? "tgy-method-tab--active" : ""}`} onClick={() => switchMethod("test")}>
               <span className="tgy-method-icon">📝</span>
               <span>
-                <strong>Search by Test</strong>
-                <small>Find an assessment/test by name</small>
+                <strong>Search by Test</strong><span className="tgy-method-badge">COD Only</span>
+                <small>Find an assessment/test by name and update its question tags.</small>
               </span>
+              <span className="tgy-method-radio" />
             </button>
           </div>
 
-          <div className="tgy-segmented" style={{ marginTop: 4 }}>
+          <p className="tgy-sec-label">
+            <span className="tgy-sec-num">3</span> Query mode
+            <span className="tgy-sec-hint">Process up to {MAX_BATCH_SOURCES} {method === "qb" ? "banks" : "tests"} simultaneously</span>
+          </p>
+          <div className="tgy-segmented" style={{ marginTop: 0 }}>
             <button className={inputMode === "single" ? "tgy-seg-btn tgy-seg-btn--active" : "tgy-seg-btn"} onClick={() => setInputMode("single")}>Single</button>
             <button className={inputMode === "batch" ? "tgy-seg-btn tgy-seg-btn--active" : "tgy-seg-btn"} onClick={() => setInputMode("batch")}>Batch (up to {MAX_BATCH_SOURCES})</button>
           </div>
 
+          <p className="tgy-sec-label"><span className="tgy-sec-num">4</span> {method === "qb" ? "Question bank name" : "Test name"}</p>
           {inputMode === "single" ? (
             method === "qb" ? (
               <>
-                <label className="tgy-label">Question Bank name</label>
-                <div className="tgy-actions-row">
-                  <input className="tgy-input" value={qbName} onChange={(e) => setQbName(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && handleSearchQb()} placeholder="Exact or near QB name..." autoFocus />
-                  <button className="tgy-btn tgy-btn--primary" onClick={handleSearchQb} disabled={!!status}>Search QBs</button>
+                <div className="tgy-actions-row" style={{ marginTop: 0 }}>
+                  <div className="tgy-search-wrap">
+                    <span className="tgy-search-icon">🔍</span>
+                    <input className="tgy-input" value={qbName} onChange={(e) => setQbName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleSearchQb()} placeholder="Exact or near QB name..." autoFocus />
+                  </div>
+                  <button className="tgy-btn tgy-btn--primary" onClick={() => handleSearchQb()} disabled={!!status}>🔍 Search QBs</button>
                 </div>
               </>
             ) : (
               <>
-                <label className="tgy-label">Test name</label>
-                <div className="tgy-actions-row">
-                  <input className="tgy-input" value={testName} onChange={(e) => setTestName(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && handleSearchTest()} placeholder="Exact or near test name..." autoFocus />
-                  <button className="tgy-btn tgy-btn--primary" onClick={handleSearchTest} disabled={!!status}>Search Tests</button>
+                <div className="tgy-actions-row" style={{ marginTop: 0 }}>
+                  <div className="tgy-search-wrap">
+                    <span className="tgy-search-icon">🔍</span>
+                    <input className="tgy-input" value={testName} onChange={(e) => setTestName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleSearchTest()} placeholder="Exact or near test name..." autoFocus />
+                  </div>
+                  <button className="tgy-btn tgy-btn--primary" onClick={() => handleSearchTest()} disabled={!!status}>🔍 Search Tests</button>
                 </div>
               </>
             )
@@ -642,9 +701,38 @@ export default function Taggy() {
               </div>
             </>
           )}
+
+          {inputMode === "single" && recentNames.length > 0 && (
+            <div className="tgy-recent-row">
+              <span className="tgy-recent-label">Recent searches:</span>
+              {recentNames.map((n) => (
+                <button key={n} type="button" className="tgy-recent-chip" onClick={() => selectRecent(n)} disabled={!!status}>{n}</button>
+              ))}
+            </div>
+          )}
+
+          <div className="tgy-tip-box">
+            <span className="tgy-tip-icon">⚡</span>
+            <span>
+              <strong>Pro Tip:</strong> Search matches a partial or near-exact {method === "qb" ? "QB" : "test"} name —
+              you don't need the exact full title.
+            </span>
+          </div>
+
           {status && <Loader message={status} />}
           {error && <p className="tgy-alert tgy-alert--error">{error}</p>}
         </div>
+
+        <div className="tgy-empty-preview">
+          <div className="tgy-empty-preview-icon">ℹ️</div>
+          <p className="tgy-empty-preview-title">Results will appear in Step 2: Pick exact match</p>
+          <p className="tgy-empty-preview-text">
+            {method === "qb"
+              ? "Once you initiate the search, Question Banks with their question counts will load here for verification."
+              : "Once you initiate the search, Tests matching your search will load here for verification."}
+          </p>
+        </div>
+        </>
       )}
 
       {view === "candidates" && candidates && (
@@ -822,6 +910,8 @@ export default function Taggy() {
             )}
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
