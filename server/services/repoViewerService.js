@@ -43,6 +43,7 @@ async function resolveOrgForRepo(repoKey) {
 // ── Stack extensions ───────────────────────────────────────────────────────────
 
 const STACK_EXTENSIONS = {
+  "cod":        ["java", "py", "js", "ts", "c", "cpp", "cs", "go", "rb"],
   "puppeteer":  ["html", "css", "js"],
   "node-jest":  ["js", "ts"],
   "react-jest": ["jsx", "tsx", "js", "ts"],

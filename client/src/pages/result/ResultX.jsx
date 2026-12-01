@@ -77,9 +77,15 @@ function extForLanguage(lang) {
 
 // The ONLY two question_types this tool analyses — everything else (MCQ,
 // fillup, descriptive, ...) is dropped before it ever reaches the table.
-// "project" is LTI's existing repo-based coding type (unchanged);
+// "project_question" is LTI's existing repo-based coding type — confirmed
+// via a real captured result payload; a prior version of this list had the
+// bare word "project" instead, which never matches the real field at all
+// and silently filtered every LTI question out of the table the moment this
+// list was introduced (for Hexaware's "programming" type) — LTI results
+// came back completely empty from that point on, while Hexaware kept
+// working since "programming" was always correct.
 // "programming" is Hexaware's inline-code coding type (no repo).
-const CODING_QUESTION_TYPES = ["project", "programming"];
+const CODING_QUESTION_TYPES = ["project_question", "programming"];
 
 function cleanName(raw) {
   if (!raw) return "Unknown";
