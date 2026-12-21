@@ -45,6 +45,7 @@ function getFileIcon(name) {
 
 // ── Main component ───────────────────────────────────────
 export default function Packager() {
+  const [mode, setMode]             = useState("hide"); // "hide" | "unhide"
   const [stack, setStack]           = useState(null);
   const [file, setFile]             = useState(null);
   const [tree, setTree]             = useState(null);
@@ -75,6 +76,11 @@ export default function Packager() {
   };
 
   const handleStackSelect = (s) => { setStack(s.id); resetResult(); };
+
+  // Switching mode keeps whatever stack/file is already picked (useful to
+  // try Unhide on the same uploaded zip without re-uploading) — only the
+  // run result/log is cleared, since it belongs to the previous mode.
+  const handleModeSelect = (m) => { if (m !== mode) { setMode(m); resetResult(); } };
 
   const processFile = async (f) => {
     if (!f.name.endsWith(".zip")) {
@@ -107,6 +113,8 @@ export default function Packager() {
     if (e.dataTransfer.files[0]) processFile(e.dataTransfer.files[0]);
   };
 
+  const isUnhide = mode === "unhide";
+
   const handleSubmit = async () => {
     if (!stack || !file) return;
     setStatus(STATUS.PROCESSING);
@@ -115,25 +123,27 @@ export default function Packager() {
     setDownloadUrl(null);
 
     addLog(`📦 Uploading ${file.name} (${(file.size / 1024).toFixed(1)} KB)...`);
-    addLog(`⚙️  Running ${stack} packaging script...`);
+    addLog(isUnhide ? `🔓 Running ${stack} unhide script...` : `⚙️  Running ${stack} packaging script...`);
 
     const formData = new FormData();
     formData.append("folder", file);
     formData.append("stack", stack);
 
     try {
-      const res = await fetch(apiConfig.PACKAGER_RUN, { method: "POST", body: formData });
+      const endpoint = isUnhide ? apiConfig.PACKAGER_UNHIDE_RUN : apiConfig.PACKAGER_RUN;
+      const res = await fetch(endpoint, { method: "POST", body: formData });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: "Unknown error" }));
         throw new Error(err.error || `Server error: ${res.status}`);
       }
       const blob = await res.blob();
       const cd = res.headers.get("Content-Disposition") || "";
-      const nm = (cd.match(/filename="?([^"]+)"?/) || [])[1] || `${file.name.replace(/\.zip$/i,"")}_packaged.zip`;
+      const fallbackSuffix = isUnhide ? "_unhidden.zip" : "_packaged.zip";
+      const nm = (cd.match(/filename="?([^"]+)"?/) || [])[1] || `${file.name.replace(/\.zip$/i,"")}${fallbackSuffix}`;
       setDownloadUrl(URL.createObjectURL(blob));
       setDownloadName(nm);
       setStatus(STATUS.DONE);
-      addLog(`✅ Packaging complete → ${nm}`);
+      addLog(isUnhide ? `✅ Unhide complete → ${nm}` : `✅ Packaging complete → ${nm}`);
     } catch (err) {
       setStatus(STATUS.ERROR);
       setErrorMsg(err.message);
@@ -159,7 +169,16 @@ export default function Packager() {
             Test packager
           </div>
           <h1 className="pkgr-h1">Package &amp; <span className="pkgr-accent">ship</span></h1>
-          <p className="pkgr-sub">Upload your test folder zip, pick a stack, get a self-extracting artifact back.</p>
+          <p className="pkgr-sub">
+            {isUnhide
+              ? "Upload a packaged zip, pick a stack, get the original test source restored."
+              : "Upload your test folder zip, pick a stack, get a self-extracting artifact back."}
+          </p>
+        </div>
+
+        <div className="pkgr-mode-toggle">
+          <button className={`pkgr-mode-btn ${mode === "hide" ? "active" : ""}`} onClick={() => handleModeSelect("hide")}>🔒 Hide</button>
+          <button className={`pkgr-mode-btn ${mode === "unhide" ? "active" : ""}`} onClick={() => handleModeSelect("unhide")}>🔓 Unhide</button>
         </div>
 
         <div className="pkgr-layout">
@@ -214,7 +233,7 @@ export default function Packager() {
                     <div className="pkgr-dz-placeholder">
                       <span className="pkgr-dz-icon">📂</span>
                       <div className="pkgr-dz-text">{stack ? "Drop zip here or click to browse" : "Select a stack first"}</div>
-                      <div className="pkgr-dz-hint">.zip only · single or multi-folder</div>
+                      <div className="pkgr-dz-hint">{isUnhide ? ".zip only · already-packaged project(s)" : ".zip only · single or multi-folder"}</div>
                     </div>
                   )}
                 </div>
@@ -227,15 +246,15 @@ export default function Packager() {
             <div className="pkgr-step-row">
               <div className={`pkgr-step-num ${status === STATUS.DONE ? "done" : step3Active ? "active" : ""}`}>{status === STATUS.DONE ? "✓" : "3"}</div>
               <div className="pkgr-step-body">
-                <div className="pkgr-step-label">Package</div>
+                <div className="pkgr-step-label">{isUnhide ? "Unhide" : "Package"}</div>
                 <button
                   className={`pkgr-run-btn ${isProcessing ? "loading" : ""}`}
                   disabled={!stack || !file || isProcessing}
                   onClick={handleSubmit}
                 >
-                  {isProcessing ? (<><span className="pkgr-spinner"></span> Packaging...</>)
+                  {isProcessing ? (<><span className="pkgr-spinner"></span> {isUnhide ? "Unhiding..." : "Packaging..."}</>)
                     : status === STATUS.DONE ? "↺ Run again"
-                    : "⬡ Run packager"}
+                    : isUnhide ? "🔓 Run unhide" : "⬡ Run packager"}
                 </button>
               </div>
             </div>
@@ -260,7 +279,7 @@ export default function Packager() {
               <div className="pkgr-done">
                 <span className="pkgr-done-icon">🎉</span>
                 <div>
-                  <div className="pkgr-done-title">Packaging complete</div>
+                  <div className="pkgr-done-title">{isUnhide ? "Unhide complete" : "Packaging complete"}</div>
                   <div className="pkgr-done-name">{downloadName}</div>
                 </div>
                 <a className="pkgr-dl-btn" href={downloadUrl} download={downloadName}>⬇ Download</a>

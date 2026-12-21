@@ -10,6 +10,7 @@ const apiConfig = {
   UPLOAD_ANGULAR_SPRINGBOOT: `${API_BASE_URL}/scaffa/upload-angular-springboot-scaf`,
   DOWNLOAD_FOLDER:  `${API_BASE_URL}/scaffa/download-folder`,
   PACKAGER_RUN:     `${API_BASE_URL}/packager/run`,
+  PACKAGER_UNHIDE_RUN: `${API_BASE_URL}/packager/unhide-run`,
   PACKAGER_PREVIEW: `${API_BASE_URL}/packager/preview`,
   DUP_DETECT:       `${API_BASE_URL}/dup-detect`,
   FILE_REFORMAT:    `${API_BASE_URL}/file-reformat`,   // ← add this

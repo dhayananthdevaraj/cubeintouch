@@ -271,6 +271,145 @@ function runScriptInFolder(folderPath, scriptContent, stack) {
   }
 }
 
+// Which file inside <stack>/ is the self-extracting packaged artifact —
+// confirmed from each stack's own packaging script (scripts/<stack>.sh):
+// junit writes junit/junit.sh, nunit and pytest both write run.sh instead.
+const STACK_HIDDEN_FILE = { junit: "junit.sh", nunit: "run.sh", pytest: "run.sh" };
+
+/**
+ * Detect if a folder's <stack>/ subfolder is currently PACKAGED (hidden) —
+ * i.e. it holds the self-extracting artifact rather than real source, so
+ * there's something for the unhide script to restore.
+ */
+function hasHiddenStackFolder(dir, stack) {
+  const stackFolder = stack === "pytest" ? "pytest" : stack === "nunit" ? "nunit" : "junit";
+  const hiddenFile  = path.join(dir, stackFolder, STACK_HIDDEN_FILE[stack]);
+  return fs.existsSync(hiddenFile) && fs.statSync(hiddenFile).isFile();
+}
+
+/**
+ * Run the unhide script inside a single project folder — same shape as
+ * runScriptInFolder, just pointed at scripts/unhide-<stack>.sh instead of
+ * scripts/<stack>.sh, and with no stray-zip cleanup (unhiding never
+ * produces one).
+ */
+function runUnhideScriptInFolder(folderPath, scriptContent) {
+  console.log(`[packager] Unhiding: ${path.basename(folderPath)}`);
+  const folderSh = IS_WINDOWS ? toWslPath(folderPath) : folderPath;
+
+  const scriptPath = path.join(folderPath, "unhide.sh");
+  fs.writeFileSync(scriptPath, scriptContent);
+  shell(`chmod +rx '${folderSh}/unhide.sh'`);
+  shell(`cd '${folderSh}' && bash unhide.sh`);
+  fs.rmSync(scriptPath, { force: true });
+}
+
+/**
+ * Reverses runPackager for a batch of already-packaged projects — same
+ * upload/extract/re-zip shell and single-folder/multi-folder detection,
+ * pointed at the unhide script instead, and skipping (not failing) any
+ * project folder whose <stack>/ isn't actually packaged.
+ *
+ * @param {string} stack        - "pytest" | "junit" | "nunit"
+ * @param {Buffer} buffer       - raw bytes of uploaded .zip
+ * @param {string} originalName - original zip filename e.g. "JDBCzip.zip"
+ */
+export async function runUnpackager(stack, buffer, originalName) {
+  if (!VALID_STACKS.includes(stack)) {
+    throw new Error(`Invalid stack "${stack}". Valid: ${VALID_STACKS.join(", ")}`);
+  }
+
+  const scriptSrc = path.join(SCRIPTS_DIR, `unhide-${stack}.sh`);
+  if (!fs.existsSync(scriptSrc)) {
+    throw new Error(`Script not found: ${scriptSrc}`);
+  }
+  const scriptContent = fs.readFileSync(scriptSrc);
+
+  ensureZipInstalled();
+
+  const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), `unpkg-`));
+  const extractDir = path.join(parentDir, "extract");
+  fs.mkdirSync(extractDir);
+
+  const cleanup = () => {
+    try { fs.rmSync(parentDir, { recursive: true, force: true }); } catch {}
+  };
+
+  const extractDirSh = IS_WINDOWS ? toWslPath(extractDir) : extractDir;
+
+  try {
+    const uploadedZip = path.join(parentDir, "upload.zip");
+    fs.writeFileSync(uploadedZip, buffer);
+    const uploadedZipSh = IS_WINDOWS ? toWslPath(uploadedZip) : uploadedZip;
+    shell(`unzip -q '${uploadedZipSh}' -d '${extractDirSh}'`);
+    fs.unlinkSync(uploadedZip);
+
+    shell(`chmod -R u+rwX '${extractDirSh}'`);
+
+    const topEntries = fs.readdirSync(extractDir).filter(e => !e.startsWith('.'));
+    console.log(`[packager] Top-level entries: ${topEntries.join(', ')}`);
+
+    let unhiddenCount = 0;
+
+    for (const topEntry of topEntries) {
+      const topPath = path.join(extractDir, topEntry);
+      if (!fs.statSync(topPath).isDirectory()) continue;
+
+      if (hasStackFolder(topPath, stack)) {
+        if (hasHiddenStackFolder(topPath, stack)) {
+          console.log(`[packager] Single-folder mode: ${topEntry}`);
+          runUnhideScriptInFolder(topPath, scriptContent);
+          unhiddenCount++;
+        } else {
+          console.log(`[packager] Skipping ${topEntry}/ — ${stack}/ isn't packaged`);
+        }
+      } else {
+        const subFolders = fs.readdirSync(topPath).filter(e => {
+          if (e.startsWith('.')) return false;
+          return fs.statSync(path.join(topPath, e)).isDirectory();
+        });
+        console.log(`[packager] Multi-folder mode: ${subFolders.length} projects in ${topEntry}/`);
+
+        for (const sub of subFolders) {
+          const subPath = path.join(topPath, sub);
+          if (!hasStackFolder(subPath, stack)) {
+            console.log(`[packager] Skipping ${sub}/ — no ${stack} folder found`);
+            continue;
+          }
+          if (hasHiddenStackFolder(subPath, stack)) {
+            runUnhideScriptInFolder(subPath, scriptContent);
+            unhiddenCount++;
+          } else {
+            console.log(`[packager] Skipping ${sub}/ — ${stack}/ isn't packaged`);
+          }
+        }
+      }
+    }
+
+    if (unhiddenCount === 0) {
+      throw new Error(`No packaged ${stack}/ folders found to unhide — nothing was changed.`);
+    }
+
+    const zipName = originalName || `${stack}_unhidden.zip`;
+    const zipPath = path.join(parentDir, zipName);
+    const zipPathSh = IS_WINDOWS ? toWslPath(zipPath) : zipPath;
+
+    shell(`cd '${extractDirSh}' && zip -r '${zipPathSh}' .`);
+
+    if (!fs.existsSync(zipPath)) {
+      throw new Error(`Output zip not produced: ${zipPath}`);
+    }
+
+    console.log(`[packager] Unhide done → ${zipName} (${unhiddenCount} project(s))`);
+    return { zipPath, zipName, cleanup };
+
+  } catch (err) {
+    cleanup();
+    const detail = err.stderr?.toString().trim() || err.message;
+    throw new Error(detail);
+  }
+}
+
 /**
  * @param {string} stack        - "pytest" | "junit" | "nunit"
  * @param {Buffer} buffer       - raw bytes of uploaded .zip

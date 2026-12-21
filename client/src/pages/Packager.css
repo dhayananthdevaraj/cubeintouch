@@ -39,6 +39,30 @@
 }
 @keyframes pkgr-pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
 
+/* Mode toggle (Hide / Unhide) */
+.pkgr-mode-toggle {
+  display: inline-flex;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 3px;
+  background: #fff;
+  margin-bottom: 18px;
+  gap: 2px;
+}
+.pkgr-mode-btn {
+  border: none;
+  background: transparent;
+  padding: 8px 18px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #64748b;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.pkgr-mode-btn.active { background: #4f46e5; color: #fff; }
+.pkgr-mode-btn:not(.active):hover { background: #f1f5f9; }
+
 .pkgr-h1 {
   font-size: 30px;
   font-weight: 700;
