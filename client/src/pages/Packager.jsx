@@ -77,10 +77,14 @@ export default function Packager() {
 
   const handleStackSelect = (s) => { setStack(s.id); resetResult(); };
 
-  // Switching mode keeps whatever stack/file is already picked (useful to
-  // try Unhide on the same uploaded zip without re-uploading) — only the
-  // run result/log is cleared, since it belongs to the previous mode.
-  const handleModeSelect = (m) => { if (m !== mode) { setMode(m); resetResult(); } };
+  // Switching mode starts over completely — stack, uploaded file/tree, and
+  // any run result all get wiped, since Hide and Unhide are separate flows.
+  const handleModeSelect = (m) => {
+    if (m === mode) return;
+    setMode(m);
+    setStack(null);
+    resetFile();
+  };
 
   const processFile = async (f) => {
     if (!f.name.endsWith(".zip")) {
