@@ -57,10 +57,25 @@ function extractProgrammingTestcases(answerStr) {
 // result payload: the student's full submission is this single inline code
 // string (answer.answer), not a GitHub repo key. Used directly for AI
 // analysis/View Code instead of a repo fetch.
+//
+// "programming_file_based" (e.g. SQL-file questions) is a THIRD inline type,
+// confirmed via a real captured payload: same no-repo/testcaseMetadata shape,
+// but answer.answer is an ARRAY of {filename, content} file objects instead
+// of a single string — multiple named files per submission, not one blob.
+// Joined into one string (matching the "// ===== path =====" convention
+// resultAnalysisService.js already uses) so every downstream consumer of
+// inlineCode (View Code, AI analysis) needs no changes for this type.
 function extractInlineCode(answerStr) {
   try {
     const parsed = JSON.parse(answerStr);
-    return typeof parsed?.answer === "string" ? parsed.answer : null;
+    if (typeof parsed?.answer === "string") return parsed.answer;
+    if (Array.isArray(parsed?.answer)) {
+      const files = parsed.answer.filter((f) => typeof f?.content === "string");
+      if (!files.length) return null;
+      if (files.length === 1) return files[0].content;
+      return files.map((f) => `// ===== ${f.filename || f.id || "file"} =====\n${f.content}`).join("\n\n");
+    }
+    return null;
   } catch { return null; }
 }
 
@@ -72,10 +87,11 @@ function extForLanguage(lang) {
   if (l.includes("c#") || l.includes("csharp") || l.includes(".net")) return "cs";
   if (l.includes("javascript") || l.includes("node")) return "js";
   if (l.includes("typescript")) return "ts";
+  if (l.includes("sql")) return "sql";
   return "txt";
 }
 
-// The ONLY two question_types this tool analyses — everything else (MCQ,
+// The ONLY THREE question_types this tool analyses — everything else (MCQ,
 // fillup, descriptive, ...) is dropped before it ever reaches the table.
 // "project_question" is LTI's existing repo-based coding type — confirmed
 // via a real captured result payload; a prior version of this list had the
@@ -85,7 +101,12 @@ function extForLanguage(lang) {
 // came back completely empty from that point on, while Hexaware kept
 // working since "programming" was always correct.
 // "programming" is Hexaware's inline-code coding type (no repo).
-const CODING_QUESTION_TYPES = ["project_question", "programming"];
+// "programming_file_based" is a third, no-repo inline type (e.g. SQL-file
+// questions) — same shape as "programming" except its data lives under
+// programming_file_based_question instead of programming_question, and its
+// student/reference code is an array of named files, not a single string
+// (see extractInlineCode above and parseResultData's referenceSolution).
+const CODING_QUESTION_TYPES = ["project_question", "programming", "programming_file_based"];
 
 function cleanName(raw) {
   if (!raw) return "Unknown";
@@ -186,18 +207,40 @@ function parseResultData(apiData, url) {
       .filter((q) => CODING_QUESTION_TYPES.includes(q?.question_type))
       .map((q) => {
         const answerStr        = q?.student_questions?.answer || "";
-        const isProgramming    = q?.question_type === "programming";
+        // Covers BOTH no-repo inline types — Hexaware's "programming" and the
+        // SQL-file "programming_file_based" — which share identical downstream
+        // handling (testcaseMetadata-based tcList, no repo key, inlineCode from
+        // the answer, questionHtml straight from q.question_data). Only their
+        // raw data containers/shapes differ, handled below.
+        const isProgramming    = q?.question_type === "programming" || q?.question_type === "programming_file_based";
         const tcList           = isProgramming ? extractProgrammingTestcases(answerStr) : extractTestcases(answerStr);
         const evalTypes        = q?.project_questions?.evaluation_type || [];
-        const programmingLangs = q?.programming_question?.multilanguage || [];
-        // The ACTUAL/correct answer — confirmed on a real payload at
-        // programming_question.solution[0].solutiondata[0].solution — never
-        // to be confused with student_questions.answer (what the student
-        // submitted, used above for inlineCode/tcList/key). Kept alongside
-        // the question for review, not shown anywhere near the student's
-        // own code.
-        const refSolutionEntry = q?.programming_question?.solution?.[0];
-        const referenceSolution = refSolutionEntry?.solutiondata?.[0]?.solution || null;
+        const programmingLangs = q?.programming_question?.multilanguage
+          || q?.programming_file_based_question?.multilanguage
+          || [];
+        // The ACTUAL/correct answer — confirmed on real payloads at
+        // programming_question.solution[0].solutiondata[0].solution (a plain
+        // string) for "programming", or programming_file_based_question's
+        // equivalent for "programming_file_based" — where .solution is null
+        // and the real content is instead solutiondata[0].solutionfiles[], an
+        // array of named files (same join convention as extractInlineCode).
+        // Never to be confused with student_questions.answer (what the
+        // student submitted, used above for inlineCode/tcList/key). Kept
+        // alongside the question for review, not shown anywhere near the
+        // student's own code.
+        const refSolutionEntry = q?.programming_question?.solution?.[0]
+          || q?.programming_file_based_question?.solution?.[0];
+        const refSolutionData  = refSolutionEntry?.solutiondata?.[0];
+        const refSolutionFiles = Array.isArray(refSolutionData?.solutionfiles)
+          ? refSolutionData.solutionfiles.filter((f) => typeof f?.content === "string")
+          : [];
+        const referenceSolution = refSolutionData?.solution
+          || (refSolutionFiles.length === 1
+              ? refSolutionFiles[0].content
+              : refSolutionFiles.length > 1
+                ? refSolutionFiles.map((f) => `// ===== ${f.filename || f.id || "file"} =====\n${f.content}`).join("\n\n")
+                : null)
+          || null;
         const referenceLanguage = refSolutionEntry?.language || programmingLangs[0] || null;
 
         return {
