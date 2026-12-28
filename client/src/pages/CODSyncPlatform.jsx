@@ -11,6 +11,22 @@ import {
 
 const API        = "https://api.examly.io";
 const JUDGE0_API = "https://ce.judge0.com/submissions?wait=true";
+// Local dev only: ce.judge0.com's public demo is unauthenticated and goes
+// down periodically — a self-hosted instance (see judge0-selfhost/ at the
+// repo root, cgroup-v2-aware mrkushalsm/judge0 image) only works from THIS
+// machine, so this stays commented out rather than becoming the default —
+// swap it in manually while testing locally, same toggle pattern as
+// apiConfig.js's API_BASE_URL.
+// const JUDGE0_API = "http://localhost:2358/submissions?base64_encoded=false&wait=true";
+
+// Hides the "Run Validator" (Judge0 compiler) option from the upload flow's
+// choice screen — the public ce.judge0.com demo it depends on is
+// unreliable (frequent 502s), and there's no production-reachable
+// self-hosted instance yet. All of ValidateSection/runOne/runValidation
+// below is untouched and fully working; flip this back to true once a real
+// production Judge0 instance is wired up. "Skip Validation" (with its
+// existing confirmation checkbox) remains the only path meanwhile.
+const SHOW_COMPILER_VALIDATOR = false;
 
 import headerFooterTxt    from "../../public/templates/format_code_snippet_header_footer.txt?raw";
 import codeStubTxt        from "../../public/templates/format_code_stub.txt?raw";
@@ -2018,7 +2034,8 @@ export default function CODSyncPlatform({ platform, onBack }) {
                         <span>🧪</span> How do you want to proceed before uploading?
                       </div>
                       <div style={{ display: "flex", gap: 10 }}>
-                        {/* Run validator */}
+                        {/* Run validator — hidden while SHOW_COMPILER_VALIDATOR is false, see its declaration above */}
+                        {SHOW_COMPILER_VALIDATOR && (
                         <button
                           onClick={() => setValidationMode("run")}
                           style={{
@@ -2041,6 +2058,7 @@ export default function CODSyncPlatform({ platform, onBack }) {
                             Run testcases against Judge0 CE before uploading. Recommended.
                           </div>
                         </button>
+                        )}
 
                         {/* Skip validator */}
                         <button

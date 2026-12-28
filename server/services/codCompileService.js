@@ -148,6 +148,13 @@
 
 //9mar
 const JUDGE0_BASE = "https://ce.judge0.com";
+// Local dev only: ce.judge0.com's public demo is unauthenticated and goes
+// down periodically — a self-hosted instance (see judge0-selfhost/ at the
+// repo root, cgroup-v2-aware mrkushalsm/judge0 image) only works from THIS
+// machine, so this stays commented out rather than becoming the default —
+// swap it in manually while testing locally, same toggle pattern as
+// apiConfig.js's API_BASE_URL.
+// const JUDGE0_BASE = "http://localhost:2358";
 
 const LANGUAGE_IDS = {
   "C":          50,
