@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { readToken } from "../utils/tokenStorage";
+import apiConfig from "../apiConfig";
 import "./CODSync.css";
 import {
   QuestionTypePill,
@@ -19,14 +20,33 @@ const JUDGE0_API = "https://ce.judge0.com/submissions?wait=true";
 // apiConfig.js's API_BASE_URL.
 // const JUDGE0_API = "http://localhost:2358/submissions?base64_encoded=false&wait=true";
 
-// Hides the "Run Validator" (Judge0 compiler) option from the upload flow's
-// choice screen — the public ce.judge0.com demo it depends on is
-// unreliable (frequent 502s), and there's no production-reachable
-// self-hosted instance yet. All of ValidateSection/runOne/runValidation
-// below is untouched and fully working; flip this back to true once a real
-// production Judge0 instance is wired up. "Skip Validation" (with its
-// existing confirmation checkbox) remains the only path meanwhile.
-const SHOW_COMPILER_VALIDATOR = false;
+// The "Run Validator" option now runs through our own backend's
+// /cod-compile (server/services/localCodeRunner.js — direct child-process
+// execution, no Docker/Judge0 dependency at all) instead of calling
+// ce.judge0.com straight from the browser. See BACKEND_LANGUAGE_MAP below
+// for exactly which languages that backend currently supports.
+const SHOW_COMPILER_VALIDATOR = true;
+
+// Maps CODSync's own language-naming conventions (same strings
+// JUDGE0_LANG_ID above already recognizes) to the exact language keys
+// server/services/localCodeRunner.js supports. Deliberately conservative:
+// anything not explicitly listed here (Go, Kotlin, Swift, R, Ruby, Scala,
+// TypeScript, Python 2 — that backend only has a Python 3 interpreter)
+// falls through as unsupported, same "skip rather than guess" behavior
+// the old Judge0-language-ID lookup already had.
+const BACKEND_LANGUAGE_MAP = {
+  "c":          "C",
+  "c++":        "C++",
+  "c#":         "C#",
+  "java":       "Java",
+  "javascript": "JavaScript",
+  "python":     "Python3",
+  "python 3":   "Python3",
+};
+function toBackendLanguage(lang) {
+  if (!lang) return null;
+  return BACKEND_LANGUAGE_MAP[lang.trim().toLowerCase()] || null;
+}
 
 import headerFooterTxt    from "../../public/templates/format_code_snippet_header_footer.txt?raw";
 import codeStubTxt        from "../../public/templates/format_code_stub.txt?raw";
@@ -54,31 +74,12 @@ const JUDGE0_LANG_ID = {
   "TypeScript": 74,
 };
 
-function getLangId(lang) {
-  if (!lang) return null;
-  const clean = lang.trim();
-  if (JUDGE0_LANG_ID[clean]) return JUDGE0_LANG_ID[clean];
-  for (const [key, id] of Object.entries(JUDGE0_LANG_ID)) {
-    if (clean.toLowerCase().includes(key.toLowerCase())) return id;
-  }
-  return null;
-}
-
 function assembleSource(q, lang) {
   const parts = [];
   if (q.headers?.[lang]) parts.push(q.headers[lang]);
   if (q.solutions?.[lang]) parts.push(q.solutions[lang]);
   if (q.footers?.[lang]) parts.push(q.footers[lang]);
   return parts.join("\n\n");
-}
-
-function normalizeOutput(str) {
-  if (!str) return "";
-  return str
-    .split("\n")
-    .map(l => l.trimEnd())
-    .join("\n")
-    .trim();
 }
 
 // ─── SAFE PIPE SPLIT ──────────────────────────────────────────────────────────
@@ -234,34 +235,33 @@ function ValidateSection({ parsedQuestions, onValidated, showAlert }) {
   const [expandedQ, setExpandedQ]         = useState(null);
   const [forceOverride, setForceOverride] = useState(false);
 
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-  const runOne = async (source, langId, input) => {
-    const res = await fetch(JUDGE0_API, {
+  // Runs EVERY testcase (+ sample I/O) for one question in a single
+  // request — our backend compiles the solution once and reuses it per
+  // testcase (see localCodeRunner.js), so batching here avoids recompiling
+  // per item the way the old one-call-per-testcase Judge0 flow did.
+  const runBatch = async (source, backendLang, items) => {
+    const res = await fetch(apiConfig.COD_COMPILE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        source_code: source,
-        language_id: langId,
-        stdin: input || "",
-        cpu_time_limit: 5,
-        wall_time_limit: 10,
+        solution: source,
+        language: backendLang,
+        testcases: items.map(it => ({ input: it.input, output: it.output, score: it.score || 0 })),
       }),
     });
-    return await res.json();
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || `Server error ${res.status}`);
+    return json.results; // aligned 1:1 with `items`
   };
 
-  const classifyResult = (data, expected) => {
-    const actual  = data.stdout || "";
-    const passed  = normalizeOutput(actual) === normalizeOutput(expected);
-    const statusId = data.status?.id;
-    let tcStatus = passed ? "pass" : "fail";
-    let reason = null;
-    if (statusId === 6)  { tcStatus = "error"; reason = (data.compile_output || "Compile Error").trim(); }
-    if (statusId === 5)  { tcStatus = "error"; reason = "Time Limit Exceeded"; }
-    if (statusId === 11) { tcStatus = "error"; reason = (data.stderr || "Runtime Error").trim(); }
-    if (statusId === 13) { tcStatus = "error"; reason = "Internal Error"; }
-    return { tcStatus, reason, actual };
+  // Maps one /cod-compile result into the pass/fail/error vocabulary this
+  // component's UI already expects (same shape classifyResult used to
+  // produce from a raw Judge0 response).
+  const classifyBackendResult = (r) => {
+    if (r.passed) return { tcStatus: "pass", reason: null };
+    if (r.status === "Wrong Answer") return { tcStatus: "fail", reason: null };
+    // Time Limit Exceeded / Compilation Error / Runtime Error / Error (unsupported language, thrown exception, etc.)
+    return { tcStatus: "error", reason: r.error || r.status };
   };
 
   const runValidation = async () => {
@@ -276,14 +276,14 @@ function ValidateSection({ parsedQuestions, onValidated, showAlert }) {
     setProgress({ current: 0, total: totalTCs, label: "Starting..." });
 
     for (const q of parsedQuestions) {
-      const lang   = q.languages.find(l => q.solutions?.[l] && getLangId(l));
-      const langId = lang ? getLangId(lang) : null;
-      const source = lang ? assembleSource(q, lang) : null;
+      const lang        = q.languages.find(l => q.solutions?.[l] && toBackendLanguage(l));
+      const backendLang = lang ? toBackendLanguage(lang) : null;
+      const source      = lang ? assembleSource(q, lang) : null;
 
       const qResult = {
         title: q.title,
         lang: lang || q.languages[0],
-        langId,
+        langId: backendLang,
         hasSource: !!source,
         testcases: [],
         sampleIO: [],
@@ -294,52 +294,75 @@ function ValidateSection({ parsedQuestions, onValidated, showAlert }) {
         sampleFailCount: 0,
       };
 
+      const sampleIO = q.sampleIO || [];
+
+      if (!source || !backendLang) {
+        // No usable solution, or none of this question's languages has a
+        // local compiler yet — skip every item without a network call.
+        for (let ti = 0; ti < q.testcases.length; ti++) {
+          const tc = q.testcases[ti];
+          globalIdx++;
+          setProgress({ current: globalIdx, total: totalTCs, label: `${q.title} — TC${ti + 1}` });
+          qResult.testcases.push({ index: ti + 1, status: "skip", reason: !backendLang ? `No local compiler for "${q.languages[0]}"` : "No solution", input: tc.input, expected: tc.output, actual: null, difficulty: tc.difficulty, score: tc.score, time: null });
+          qResult.skipCount++;
+        }
+        for (let si = 0; si < sampleIO.length; si++) {
+          const s = sampleIO[si];
+          globalIdx++;
+          setProgress({ current: globalIdx, total: totalTCs, label: `${q.title} — Sample ${si + 1}` });
+          qResult.sampleIO.push({ index: si + 1, status: "skip", reason: "No source", input: s.input, expected: s.output, actual: null, time: null });
+          qResult.skipCount++;
+        }
+        allResults.push(qResult);
+        continue;
+      }
+
+      setProgress({ current: globalIdx, total: totalTCs, label: `${q.title} — compiling…` });
+
+      // One request per question — the backend compiles `source` once and
+      // runs it against every testcase + sample below, rather than
+      // recompiling per item the way per-testcase Judge0 calls used to.
+      const allItems = [...q.testcases, ...sampleIO];
+      let allResultsForQ = null;
+      let batchError = null;
+      try {
+        allResultsForQ = await runBatch(source, backendLang, allItems);
+      } catch (err) {
+        batchError = err.message;
+      }
+
       for (let ti = 0; ti < q.testcases.length; ti++) {
         const tc = q.testcases[ti];
         globalIdx++;
         setProgress({ current: globalIdx, total: totalTCs, label: `${q.title} — TC${ti + 1}` });
 
-        if (!source || !langId) {
-          qResult.testcases.push({ index: ti + 1, status: "skip", reason: !langId ? `No Judge0 support for "${q.languages[0]}"` : "No solution", input: tc.input, expected: tc.output, actual: null, difficulty: tc.difficulty, score: tc.score, time: null });
-          qResult.skipCount++;
+        if (batchError) {
+          qResult.testcases.push({ index: ti + 1, status: "error", reason: "Network: " + batchError, input: tc.input, expected: tc.output, actual: null, difficulty: tc.difficulty, score: tc.score, time: null });
+          qResult.failCount++;
           continue;
         }
 
-        try {
-          const data = await runOne(source, langId, tc.input);
-          const { tcStatus, reason, actual } = classifyResult(data, tc.output);
-          if (tcStatus === "pass") qResult.passCount++; else qResult.failCount++;
-          qResult.testcases.push({ index: ti + 1, status: tcStatus, reason, input: tc.input, expected: tc.output, actual, difficulty: tc.difficulty, score: tc.score, time: data.time });
-        } catch (err) {
-          qResult.testcases.push({ index: ti + 1, status: "error", reason: "Network: " + err.message, input: tc.input, expected: tc.output, actual: null, difficulty: tc.difficulty, score: tc.score, time: null });
-          qResult.failCount++;
-        }
-
-        if (globalIdx < totalTCs) await sleep(300);
+        const r = allResultsForQ[ti];
+        const { tcStatus, reason } = classifyBackendResult(r);
+        if (tcStatus === "pass") qResult.passCount++; else qResult.failCount++;
+        qResult.testcases.push({ index: ti + 1, status: tcStatus, reason, input: tc.input, expected: tc.output, actual: r.actual, difficulty: tc.difficulty, score: tc.score, time: r.time });
       }
 
-      for (let si = 0; si < (q.sampleIO?.length || 0); si++) {
-        const s = q.sampleIO[si];
+      for (let si = 0; si < sampleIO.length; si++) {
+        const s = sampleIO[si];
         globalIdx++;
         setProgress({ current: globalIdx, total: totalTCs, label: `${q.title} — Sample ${si + 1}` });
 
-        if (!source || !langId) {
-          qResult.sampleIO.push({ index: si + 1, status: "skip", reason: "No source", input: s.input, expected: s.output, actual: null, time: null });
-          qResult.skipCount++;
+        if (batchError) {
+          qResult.sampleIO.push({ index: si + 1, status: "error", reason: "Network: " + batchError, input: s.input, expected: s.output, actual: null, time: null });
+          qResult.sampleFailCount++;
           continue;
         }
 
-        try {
-          const data = await runOne(source, langId, s.input);
-          const { tcStatus, reason, actual } = classifyResult(data, s.output);
-          if (tcStatus === "pass") qResult.samplePassCount++; else qResult.sampleFailCount++;
-          qResult.sampleIO.push({ index: si + 1, status: tcStatus, reason, input: s.input, expected: s.output, actual, time: data.time });
-        } catch (err) {
-          qResult.sampleIO.push({ index: si + 1, status: "error", reason: "Network: " + err.message, input: s.input, expected: s.output, actual: null, time: null });
-          qResult.sampleFailCount++;
-        }
-
-        if (globalIdx < totalTCs) await sleep(300);
+        const r = allResultsForQ[q.testcases.length + si];
+        const { tcStatus, reason } = classifyBackendResult(r);
+        if (tcStatus === "pass") qResult.samplePassCount++; else qResult.sampleFailCount++;
+        qResult.sampleIO.push({ index: si + 1, status: tcStatus, reason, input: s.input, expected: s.output, actual: r.actual, time: r.time });
       }
 
       allResults.push(qResult);
@@ -390,7 +413,7 @@ function ValidateSection({ parsedQuestions, onValidated, showAlert }) {
             ))}
           </div>
           <span style={{ fontSize: 12, fontWeight: 700, color: "#94a3b8", marginLeft: 6 }}>
-            🔬 Testcase Validator — Judge0 CE
+            🔬 Testcase Validator — Cube Compiler
           </span>
           {validationResults && (
             <div style={{ display: "flex", gap: 6, marginLeft: 8 }}>
@@ -459,10 +482,10 @@ function ValidateSection({ parsedQuestions, onValidated, showAlert }) {
         <div style={{ padding: "24px 18px", textAlign: "center" }}>
           <div style={{ fontSize: 32, marginBottom: 8 }}>⚡</div>
           <div style={{ fontSize: 13, color: "#64748b", fontFamily: "monospace" }}>
-            $ click "Run All Tests" to validate testcases + sample I/O via Judge0
+            $ click "Run All Tests" to validate testcases + sample I/O via Cube Compiler
           </div>
           <div style={{ fontSize: 11, color: "#475569", marginTop: 6 }}>
-            Supports C, C++, Java, Python, JavaScript, Go, Kotlin, Swift, Scala, R, Ruby, TypeScript
+            Supports C, C++, C#, Java, JavaScript, Python — other languages are skipped, not guessed
           </div>
         </div>
       )}
@@ -2055,7 +2078,7 @@ export default function CODSyncPlatform({ platform, onBack }) {
                             <span style={{ fontSize: 13, fontWeight: 800, color: "#10b981" }}>Run Validator</span>
                           </div>
                           <div style={{ fontSize: 11, color: "#64748b", paddingLeft: 2, lineHeight: 1.5 }}>
-                            Run testcases against Judge0 CE before uploading. Recommended.
+                            Run testcases against Cube Compiler before uploading. Recommended.
                           </div>
                         </button>
                         )}

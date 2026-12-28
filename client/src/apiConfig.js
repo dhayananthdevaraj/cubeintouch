@@ -17,6 +17,7 @@ const apiConfig = {
   QB_TECH_STACKS:   `${API_BASE_URL}/qb-metadata/tech-stacks`,
   QB_METADATA_SEARCH: `${API_BASE_URL}/qb-metadata/search`,
   TESTPACK_PDF:     `${API_BASE_URL}/testpack/pdf`,
+  COD_COMPILE:      `${API_BASE_URL}/cod-compile`,
 };
 
 export default apiConfig;
