@@ -39,6 +39,8 @@ const BACKEND_LANGUAGE_MAP = {
   "c++":        "C++",
   "c#":         "C#",
   "java":       "Java",
+  "java17":     "Java", // validator just checks correctness, not bytecode version — any modern JDK runs it
+  "java21":     "Java",
   "javascript": "JavaScript",
   "python":     "Python3",
   "python 3":   "Python3",
