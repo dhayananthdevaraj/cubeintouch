@@ -11,6 +11,9 @@ import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const TIME_LIMIT_MS      = 5000;   // execution budget — a submission's own program run
 const COMPILE_TIME_LIMIT_MS = 20_000; // compile budget — real judges give this far more slack than execution; C#'s MSBuild-based build in particular runs ~4-5s even warm, so 5s was too tight
@@ -49,6 +52,34 @@ if (process.platform === "win32") {
   for (const dir of candidateDirs) {
     if (fs.existsSync(dir) && !process.env.PATH.includes(dir)) {
       process.env.PATH = `${dir};${process.env.PATH}`;
+    }
+  }
+}
+
+// Render (and any other Linux host) deployment convenience: Render's native
+// Node service has no apt-get/root access, so Java/.NET aren't preinstalled
+// there. scripts/install-runtimes.js (an npm postinstall hook) downloads
+// portable JDK/.NET tarballs into server/.runtimes/ during the build —
+// patch THIS process's PATH to find them, same reasoning as the Windows
+// block above. No-op if install-runtimes.js hasn't run or found nothing.
+if (process.platform === "linux") {
+  const runtimesDir = path.join(__dirname, "..", ".runtimes");
+  const candidateDirs = [];
+
+  // Temurin's tarball extracts into a version-named folder (e.g.
+  // jdk-17.0.21.1+2) — found dynamically so a JDK update doesn't break this.
+  const jdkRoot = path.join(runtimesDir, "jdk");
+  if (fs.existsSync(jdkRoot)) {
+    for (const entry of fs.readdirSync(jdkRoot)) {
+      if (entry.toLowerCase().startsWith("jdk-")) candidateDirs.push(path.join(jdkRoot, entry, "bin"));
+    }
+  }
+
+  candidateDirs.push(path.join(runtimesDir, "dotnet"));
+
+  for (const dir of candidateDirs) {
+    if (fs.existsSync(dir) && !process.env.PATH.includes(dir)) {
+      process.env.PATH = `${dir}:${process.env.PATH}`;
     }
   }
 }

@@ -12,6 +12,7 @@ node_modules
 dist
 dist-ssr
 *.local
+.runtimes
 
 # Editor directories and files
 .vscode/*
